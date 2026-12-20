@@ -16,7 +16,7 @@ A release bundle contains:
 
 ## One-time setup
 
-1. Create or verify the `io.github.saibende` namespace in the [Sonatype Central Portal](https://central.sonatype.com/) using the `saibende` GitHub account.
+1. Create or verify the `io.github.saibende` namespace in the [Sonatype Central Portal](https://central.sonatype.com/) using the `SaiBende` GitHub account.
 2. Add a Central Portal user token to `~/.m2/settings.xml` under the server id `central`:
 
    ```xml
@@ -40,13 +40,14 @@ The release profile uses `central-publishing-maven-plugin` with `autoPublish=fal
 
 ## Versioning
 
-The development version in the POMs is `1.0-SNAPSHOT`. Before a real release:
+The POMs are set to the first release version, `0.1.0`. Before publishing:
 
-1. Choose a non-SNAPSHOT release version, for example `0.1.0`.
-2. Update the version in the root `pom.xml` and the `<parent>` version in `file-route-spring-boot-starter/pom.xml` and `sample-app/pom.xml`.
-3. Update the dependency version in `README.md` and `docs/quickstart.md` after publishing.
-4. Move the relevant entries in `CHANGELOG.md` from `Unreleased` to the release version and date.
-5. Commit the release preparation and tag the release after the deployment is approved.
+1. Confirm the version in the root `pom.xml` and the `<parent>` version in `file-route-spring-boot-starter/pom.xml` and `sample-app/pom.xml` is the intended non-SNAPSHOT version (currently `0.1.0`).
+2. Confirm the dependency snippets in `README.md` and `docs/quickstart.md` match the version being released.
+3. After the Central deployment is approved, replace `Unreleased` at the top of `CHANGELOG.md` with the release version and date.
+4. Commit the release preparation and, after the deployment is approved, tag the release.
+
+For the next development cycle, move the POM versions to the next SNAPSHOT version and add a new `Unreleased` section to `CHANGELOG.md`.
 
 The `release` profile includes a Maven Enforcer `requireReleaseVersion` rule. Running `-P release` with a SNAPSHOT version fails at `validate` with a clear message instead of attempting a snapshot upload.
 
@@ -76,13 +77,13 @@ npm install
 npm run typecheck
 ```
 
-Confirm the release-version guard works when the project is still a snapshot:
+Confirm the release version is accepted by the release profile:
 
 ```bash
 ./mvnw -B validate -P release
 ```
 
-This should fail at `enforce-release-version` for a SNAPSHOT version and make no upload request.
+This should pass `enforce-release-version` for `0.1.0` and make no upload request. The rule fails at `validate` if a future version accidentally ends in `SNAPSHOT`.
 
 ## Publish
 
@@ -108,15 +109,15 @@ The plugin logs the deployment ID and URL. Check that the deployment contains on
 
 1. Review the validated deployment in the Central Portal and approve it for publishing.
 2. Wait for the Central Portal to report the release as published.
-3. Create and push the release tag, for example `v0.1.0`:
+3. Create and push the release tag `v0.1.0`:
 
    ```bash
    git tag v0.1.0
    git push origin v0.1.0
    ```
 
-4. Create a GitHub release using the matching section of `CHANGELOG.md`.
-5. Update the README and quickstart dependency snippets to the published version.
+4. Update `CHANGELOG.md` to replace `Unreleased` with `0.1.0` and the release date, then create a GitHub release using that section.
+5. Confirm the README and quickstart dependency snippets point to the published version.
 6. For the next development cycle, move the POM versions to the next SNAPSHOT version and add a new `Unreleased` section to `CHANGELOG.md`.
 
 ## Dry runs and secrets

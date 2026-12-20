@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Planned first public release: v0.1.0. The Maven development version is `1.0-SNAPSHOT`; set a non-SNAPSHOT version before publishing.
+First public release: v0.1.0. The POMs are set to `0.1.0`; replace `Unreleased` with the release version and date once the Sonatype Central deployment is approved.
 
 ### Added
 

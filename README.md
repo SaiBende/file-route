@@ -4,7 +4,7 @@ Declarative, direct-to-storage file uploads for Spring Boot.
 
 Define upload routes in Java, configure S3-compatible storage (AWS S3, Cloudflare R2, MinIO) or local development storage, and let the starter handle presigning, validation, completion verification, and typed callbacks.
 
-> **Status:** the v0.1 implementation is complete and the release profile has been dry-run verified. The starter is not yet published to Maven Central. The HTTP contract is frozen for v0.1, but the public Java API and configuration may still change before `1.0.0`.
+> **Status:** the v0.1 implementation is complete and the release profile has been dry-run verified. The POMs are set to release version `0.1.0`, but the starter is not yet published to Maven Central. The HTTP contract is frozen for v0.1, but the public Java API and configuration may still change before `1.0.0`.
 
 ## What you get
 
@@ -26,7 +26,7 @@ The v0.1 feature set is implemented and verified locally:
 - Frontend helper: strict TypeScript type check passes.
 - Release profile: full `clean install`, Spotless formatting checks, attached sources/Javadoc jars, and a Central publishing dry run verify the GPG-signed bundle, checksums, and artifact contents. Only the parent POM and starter artifacts are bundled; `sample-app` is excluded.
 
-The starter is not yet published to Maven Central. The dependency snippet below uses the local `1.0-SNAPSHOT` build until the first release is published. See [Releasing](#releasing) and [CHANGELOG.md](CHANGELOG.md).
+The starter is not yet published to Maven Central. The dependency snippet below uses release version `0.1.0`; until that release is published, build and install the local checkout with `mvnw install`. See [Releasing](#releasing) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Quickstart: run the browser demo
 
@@ -116,11 +116,11 @@ The starter targets Spring Boot 4.2 servlet MVC applications on Java 17+. WebFlu
 <dependency>
     <groupId>io.github.saibende</groupId>
     <artifactId>file-route-spring-boot-starter</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 
-`1.0-SNAPSHOT` is produced by a local `mvnw install` while the project is not yet on Maven Central. Once the first release is published, replace the version with the published release version.
+`0.1.0` is not yet available from Maven Central. Build and install the local checkout with `mvnw install` and the snippet above resolves from your local Maven repository. Once the release is published, the same dependency resolves from Maven Central.
 
 Declare a route on a Spring bean:
 
@@ -279,7 +279,7 @@ Prerequisites:
 2. Add a portal user token to `~/.m2/settings.xml` under the server id `central`.
 3. Publish the GPG public key used for signing.
 4. Make the signing key passphrase available as `MAVEN_GPG_PASSPHRASE`, or unlock it in `gpg-agent`.
-5. Set the project version to a non-SNAPSHOT release version. The `release` profile fails fast on SNAPSHOT versions instead of publishing a snapshot.
+5. The POMs are set to the non-SNAPSHOT release version `0.1.0`. For future releases, update the version in the root and module POMs; the `release` profile fails fast on SNAPSHOT versions instead of publishing a snapshot.
 
 ```bash
 ./mvnw -B clean deploy -P release

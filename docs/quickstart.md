@@ -92,11 +92,11 @@ The starter targets Spring Boot 4.2 servlet MVC on Java 17+. It is not a WebFlux
 <dependency>
     <groupId>io.github.saibende</groupId>
     <artifactId>file-route-spring-boot-starter</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 
-The starter is not yet published to Maven Central. While the project is pre-release, install the local `1.0-SNAPSHOT` build with `mvnw install` and use the snippet above. Once the first release is published, replace the version with the published release version.
+`0.1.0` is not yet published to Maven Central. Build and install the local checkout with `mvnw install` to resolve the snippet above from your local Maven repository. Once the release is published, the same dependency resolves from Maven Central.
 
 ### Declare a route
 

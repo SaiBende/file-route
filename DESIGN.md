@@ -473,7 +473,7 @@ The repository now includes the open-source foundation:
 
 ### Remaining release actions
 
-- Choose and set a non-SNAPSHOT release version (for example `0.1.0`) when publishing.
+- The POMs are set to the non-SNAPSHOT release version `0.1.0` for the first public release.
 - Verify the `io.github.saibende` namespace in the Sonatype Central Portal.
 - Add a real Central portal token in local `~/.m2/settings.xml` (server id `central`) and publish the maintainer’s GPG key; never commit these.
 
