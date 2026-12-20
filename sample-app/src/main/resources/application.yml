@@ -1,0 +1,14 @@
+server:
+  port: 8080
+
+spring:
+  profiles:
+    default: local
+
+fileroute:
+  base-path: /api/uploads
+  signing-secret: ${FILEROUTE_SIGNING_SECRET:dev-secret-change-me-32-chars-min}
+  upload-url-ttl: 15m
+  completion-token-ttl: 1h
+  limits:
+    max-file-size: 50MB

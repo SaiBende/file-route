@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>File Route — Browser Demo</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <p class="eyebrow">file-route-spring-boot-starter</p>
+        <h1>Direct upload browser demo</h1>
+        <p class="lede">
+          Declarative <code>user-avatar</code> route:
+          presign → upload bytes → complete → callback result.
+        </p>
+      </header>
+
+      <section class="card" aria-labelledby="upload-heading">
+        <h2 id="upload-heading">Upload an avatar</h2>
+        <p id="routeConfig" class="route-config" aria-live="polite">
+          Loading route configuration…
+        </p>
+
+        <form id="uploadForm" novalidate>
+          <div class="field">
+            <label for="devUser">Dev user</label>
+            <input
+              id="devUser"
+              name="devUser"
+              type="text"
+              value="demo-user"
+              maxlength="64"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <p class="hint">
+              Sent as the development-only <code>X-Dev-User</code> header. Leave it
+              blank to see the <code>401 UNAUTHORIZED</code> response.
+            </p>
+          </div>
+
+          <div class="field">
+            <label for="fileInput">Avatar image</label>
+            <input
+              id="fileInput"
+              name="avatar"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              required
+            />
+            <p class="hint">JPEG, PNG, or WebP. Maximum 5 MB, one file.</p>
+          </div>
+
+          <button id="uploadButton" type="submit">Upload avatar</button>
+        </form>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+
+        <ol id="steps" class="steps" aria-label="Upload progress">
+          <li data-step="presign">Presign</li>
+          <li data-step="put">PUT bytes</li>
+          <li data-step="complete">Complete</li>
+          <li data-step="callback">Callback result</li>
+        </ol>
+      </section>
+
+      <section id="resultCard" class="card" hidden aria-labelledby="result-heading">
+        <h2 id="result-heading">Callback result</h2>
+        <div class="result-grid">
+          <div id="previewArea" class="preview" hidden>
+            <img id="avatarPreview" alt="Uploaded avatar preview" />
+          </div>
+          <div class="summary">
+            <dl id="resultSummary"></dl>
+            <a id="avatarLink" target="_blank" rel="noopener" hidden>
+              Open stored avatar
+            </a>
+          </div>
+        </div>
+        <details>
+          <summary>Complete response JSON</summary>
+          <pre id="resultJson"></pre>
+        </details>
+      </section>
+
+      <footer class="footnote">
+        <p>
+          The default profile stores uploads locally under <code>.fileroute/uploads</code>.
+          Switch profiles with <code>--spring.profiles.active=s3</code> and configure
+          <code>SAMPLE_S3_*</code> plus AWS default-chain credentials.
+        </p>
+      </footer>
+    </main>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

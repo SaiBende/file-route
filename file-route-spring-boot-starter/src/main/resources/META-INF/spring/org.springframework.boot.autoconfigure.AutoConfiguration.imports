@@ -1,0 +1,3 @@
+io.github.saibende.fileroute.config.FileRouteS3AutoConfiguration
+io.github.saibende.fileroute.config.FileRouteAutoConfiguration
+io.github.saibende.fileroute.config.FileRouteLocalStorageAutoConfiguration

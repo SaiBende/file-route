@@ -1,0 +1,17 @@
+{
+  "hints": [
+    {
+      "name": "fileroute.provider",
+      "values": [
+        {
+          "value": "local",
+          "description": "Store uploads on the local filesystem for development."
+        },
+        {
+          "value": "s3",
+          "description": "Use an S3-compatible service such as AWS S3, Cloudflare R2, or MinIO."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+# Build output
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+release.properties
+dependency-reduced-pom.xml
+.flattened-pom.xml
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+
+# Local runtime data
+.fileroute/
+uploads/
+*.log
+logs/
+
+# Local task tracking (keep out of the public repository)
+TASKS.md
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Node tooling for the repo-only TypeScript helper
+node_modules/
+
+# Test reports outside target
+**/surefire-reports/
+**/failsafe-reports/

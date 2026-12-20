@@ -1,0 +1,16 @@
+fileroute:
+  enabled: true
+  provider: local
+  base-path: /api/uploads
+  signing-secret: 0123456789abcdef0123456789abcdef
+  upload-url-ttl: 15m
+  completion-token-ttl: 1h
+  cors:
+    allowed-origins:
+      - http://localhost:5173
+  limits:
+    max-file-size: 50MB
+  local:
+    root: target/task9-local-flow/uploads
+    public-base-url: http://localhost:8080/api/uploads/files
+    serve-files: true
