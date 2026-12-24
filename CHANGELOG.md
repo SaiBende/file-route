@@ -6,7 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-First public release: v0.1.0. The POMs are set to `0.1.0`; replace `Unreleased` with the release version and date once the Sonatype Central deployment is approved.
+### Security
+
+- Upgrade Spring Boot from 4.2.0 to 4.2.1, which manages Apache Tomcat 11.0.30 and addresses reported embedded Tomcat vulnerabilities inherited through `spring-boot-starter-webmvc`.
+
+## [0.1.0] - 2026-12-20
+
+First public release.
 
 ### Added
 

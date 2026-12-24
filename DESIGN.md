@@ -471,11 +471,10 @@ The repository now includes the open-source foundation:
 - `sample-app` skipped from publishing; the parent POM and starter artifacts are bundled because the starter inherits the parent
 - Dry-run verified against a local Central stub with a throwaway GPG key and fake token credentials: upload/status authentication, manual publishing type, bundle contents, checksums, and signatures all checked without exposing secrets
 
-### Remaining release actions
+### Release status
 
-- The POMs are set to the non-SNAPSHOT release version `0.1.0` for the first public release.
-- Verify the `io.github.saibende` namespace in the Sonatype Central Portal.
-- Add a real Central portal token in local `~/.m2/settings.xml` (server id `central`) and publish the maintainer’s GPG key; never commit these.
+- `0.1.0` is published to Maven Central.
+- The POMs are set to the patch release version `0.1.1`, upgrading Spring Boot to 4.2.1 and Apache Tomcat to 11.0.30 to address reported transitive Tomcat vulnerabilities.
 
 See [docs/releasing.md](docs/releasing.md) for the release checklist.
 

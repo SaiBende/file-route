@@ -6,7 +6,7 @@
 
     <groupId>io.github.saibende</groupId>
     <artifactId>file-route-parent</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.1</version>
     <packaging>pom</packaging>
 
     <name>File Route Parent</name>
@@ -62,7 +62,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-        <spring-boot.version>4.2.0</spring-boot.version>
+        <spring-boot.version>4.2.1</spring-boot.version>
         <awssdk.version>2.60.2</awssdk.version>
         <nimbus-jose-jwt.version>10.11.1</nimbus-jose-jwt.version>
 
