@@ -96,7 +96,7 @@ The starter targets Spring Boot 4.2 servlet MVC on Java 17+. It is not a WebFlux
 </dependency>
 ```
 
-`0.1.1` is prepared for Maven Central and is not yet available there; `0.1.0` is currently published. Until `0.1.1` is published, use `0.1.0` or build and install the local checkout with `mvnw install`.
+`0.1.1` is available from Maven Central. Users upgrading from `0.1.0` should use `0.1.1` to pick up the Spring Boot 4.2.1 and Apache Tomcat 11.0.30 security update.
 
 ### Declare a route
 

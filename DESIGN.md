@@ -473,8 +473,8 @@ The repository now includes the open-source foundation:
 
 ### Release status
 
-- `0.1.0` is published to Maven Central.
-- The POMs are set to the patch release version `0.1.1`, upgrading Spring Boot to 4.2.1 and Apache Tomcat to 11.0.30 to address reported transitive Tomcat vulnerabilities.
+- `0.1.0` was published to Maven Central.
+- `0.1.1` is published to Maven Central, upgrading Spring Boot to 4.2.1 and Apache Tomcat to 11.0.30 to address reported transitive Tomcat vulnerabilities.
 
 See [docs/releasing.md](docs/releasing.md) for the release checklist.
 
