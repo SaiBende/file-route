@@ -36,6 +36,7 @@ final class FileRoutePropertiesValidator {
     validateTtls(properties, errors);
     validateLimits(properties.getLimits(), errors);
     validateCors(properties.getCors(), errors);
+    validateCleanup(properties.getCleanup(), properties.getProvider(), errors);
 
     if ("local".equals(properties.getProvider())) {
       validateLocal(properties.getLocal(), errors);
@@ -149,6 +150,23 @@ final class FileRoutePropertiesValidator {
         errors.add(INVALID_ORIGIN);
         return;
       }
+    }
+  }
+
+  private static void validateCleanup(
+      FileRouteProperties.Cleanup cleanup, String provider, List<String> errors) {
+    if (cleanup == null) {
+      errors.add("fileroute.cleanup settings must be configured");
+      return;
+    }
+    if (cleanup.isEnabled() && !"local".equals(provider)) {
+      errors.add("fileroute.cleanup.enabled is only supported when fileroute.provider is local");
+    }
+    if (!isPositive(cleanup.getStaleTempAge())) {
+      errors.add("fileroute.cleanup.stale-temp-age must be greater than zero");
+    }
+    if (!isPositive(cleanup.getInterval())) {
+      errors.add("fileroute.cleanup.interval must be greater than zero");
     }
   }
 

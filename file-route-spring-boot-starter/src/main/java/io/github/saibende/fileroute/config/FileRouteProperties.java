@@ -55,6 +55,9 @@ public class FileRouteProperties {
   /** Content validation settings applied at completion. */
   private Validation validation = new Validation();
 
+  /** Optional cleanup settings for abandoned local upload temporary files. */
+  private Cleanup cleanup = new Cleanup();
+
   /** Returns whether the starter is enabled. */
   public boolean isEnabled() {
     return enabled;
@@ -171,6 +174,15 @@ public class FileRouteProperties {
 
   public void setValidation(Validation validation) {
     this.validation = validation;
+  }
+
+  /** Returns cleanup settings for abandoned local upload temporary files. */
+  public Cleanup getCleanup() {
+    return cleanup;
+  }
+
+  public void setCleanup(Cleanup cleanup) {
+    this.cleanup = cleanup;
   }
 
   /** CORS settings for the starter's HTTP endpoints. */
@@ -336,6 +348,52 @@ public class FileRouteProperties {
 
     public void setVerifyFileSignatures(boolean verifyFileSignatures) {
       this.verifyFileSignatures = verifyFileSignatures;
+    }
+  }
+
+  /**
+   * Optional cleanup settings for abandoned local upload temporary files.
+   *
+   * <p>The sweep only removes stale {@code upload-*.part} and {@code metadata-*.part} files from
+   * the local provider's hidden temporary directory. It never deletes completed objects. S3 and
+   * other object stores rely on bucket lifecycle rules instead.
+   */
+  public static class Cleanup {
+
+    /** Whether stale local upload temporary files are swept periodically. */
+    private boolean enabled = false;
+
+    /** Age after which an abandoned local upload temporary file becomes eligible for removal. */
+    private Duration staleTempAge = Duration.ofHours(24);
+
+    /** Delay between cleanup sweeps; the first sweep runs after one interval. */
+    private Duration interval = Duration.ofHours(1);
+
+    /** Returns whether stale local upload temporary file cleanup is enabled. */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /** Returns the age after which abandoned local upload temporary files are removed. */
+    public Duration getStaleTempAge() {
+      return staleTempAge;
+    }
+
+    public void setStaleTempAge(Duration staleTempAge) {
+      this.staleTempAge = staleTempAge;
+    }
+
+    /** Returns the delay between cleanup sweeps. */
+    public Duration getInterval() {
+      return interval;
+    }
+
+    public void setInterval(Duration interval) {
+      this.interval = interval;
     }
   }
 

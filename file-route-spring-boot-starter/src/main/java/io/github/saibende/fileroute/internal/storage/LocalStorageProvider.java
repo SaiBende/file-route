@@ -34,6 +34,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -82,6 +84,7 @@ public final class LocalStorageProvider implements StorageProvider {
   private final byte[] downloadKey;
   private final Clock clock;
   private final ObjectMapper objectMapper;
+  private final Set<Path> activeTempFiles = ConcurrentHashMap.newKeySet();
 
   /**
    * Creates a local provider from starter properties.
@@ -355,6 +358,7 @@ public final class LocalStorageProvider implements StorageProvider {
     try {
       ensureDirectory(tempRoot);
       temporary = Files.createTempFile(tempRoot, "upload-", ".part");
+      activeTempFiles.add(temporary);
       String etag;
       try (OutputStream output =
           new BufferedOutputStream(
@@ -381,12 +385,16 @@ public final class LocalStorageProvider implements StorageProvider {
 
       ensureSafeParent(target);
       moveAtomically(temporary, target);
+      activeTempFiles.remove(temporary);
       temporary = null;
       writeMetadata(safeKey, new LocalObjectMetadata(contentType, etag, originalFilename));
     } catch (IOException ex) {
       throw new StorageException("Uploaded object could not be stored", ex);
     } finally {
       deleteQuietly(temporary);
+      if (temporary != null) {
+        activeTempFiles.remove(temporary);
+      }
     }
   }
 
@@ -409,6 +417,14 @@ public final class LocalStorageProvider implements StorageProvider {
   /** Returns the local storage root. */
   public Path root() {
     return root;
+  }
+
+  Path tempRoot() {
+    return tempRoot;
+  }
+
+  boolean isTempFileActive(Path path) {
+    return path != null && activeTempFiles.contains(path.toAbsolutePath().normalize());
   }
 
   private Path resolveObject(String key) {
@@ -481,13 +497,18 @@ public final class LocalStorageProvider implements StorageProvider {
       ensureSafeParent(target);
       ensureDirectory(tempRoot);
       temporary = Files.createTempFile(tempRoot, "metadata-", ".part");
+      activeTempFiles.add(temporary);
       Files.write(temporary, objectMapper.writeValueAsBytes(metadata));
       moveAtomically(temporary, target);
+      activeTempFiles.remove(temporary);
       temporary = null;
     } catch (IOException | JacksonException ex) {
       throw new StorageException("Uploaded object metadata could not be stored", ex);
     } finally {
       deleteQuietly(temporary);
+      if (temporary != null) {
+        activeTempFiles.remove(temporary);
+      }
     }
   }
 

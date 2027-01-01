@@ -47,7 +47,7 @@ Consequences:
 - A valid presigned PUT can overwrite the object repeatedly until the URL expires.
 - Bucket lifecycle rules are a required backstop for abandoned or undeletable objects.
 
-Local mode is stronger for size: it streams to a hidden temporary file, stops when the body exceeds the expected size, verifies the exact byte count, and only then moves the object into place. Local mode is still development-only.
+Local mode is stronger for size: it streams to a hidden temporary file, stops when the body exceeds the expected size, verifies the exact byte count, and only then moves the object into place. Interrupted local uploads can leave stale temporary files in `.fileroute-tmp`; an optional disabled-by-default sweep (`fileroute.cleanup.*`) removes only old managed temp files and never deletes completed objects. Local mode is still development-only.
 
 Presigned POST policies with `content-length-range` are a v0.2 consideration, not a v0.1 protection.
 

@@ -2,6 +2,7 @@ package io.github.saibende.fileroute.config;
 
 import io.github.saibende.fileroute.internal.storage.LocalStorageController;
 import io.github.saibende.fileroute.internal.storage.LocalStorageProvider;
+import io.github.saibende.fileroute.internal.storage.LocalTempFileCleaner;
 import io.github.saibende.fileroute.spi.UploadTokenService;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -36,5 +37,14 @@ public class FileRouteLocalStorageAutoConfiguration {
       UploadTokenService tokenService,
       FileRouteProperties properties) {
     return new LocalStorageController(provider, tokenService, properties.getLocal().isServeFiles());
+  }
+
+  @Bean
+  @ConditionalOnMissingBean(LocalTempFileCleaner.class)
+  @ConditionalOnProperty(prefix = "fileroute.cleanup", name = "enabled", havingValue = "true")
+  LocalTempFileCleaner fileRouteLocalTempFileCleaner(
+      LocalStorageProvider provider, FileRouteProperties properties) {
+    FileRouteProperties.Cleanup cleanup = properties.getCleanup();
+    return new LocalTempFileCleaner(provider, cleanup.getStaleTempAge(), cleanup.getInterval());
   }
 }

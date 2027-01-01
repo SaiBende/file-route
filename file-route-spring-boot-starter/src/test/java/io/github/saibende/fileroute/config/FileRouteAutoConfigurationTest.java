@@ -7,6 +7,7 @@ import io.github.saibende.fileroute.internal.FileRouteConfigurationException;
 import io.github.saibende.fileroute.internal.registry.FileRouteRegistry;
 import io.github.saibende.fileroute.internal.storage.LocalStorageController;
 import io.github.saibende.fileroute.internal.storage.LocalStorageProvider;
+import io.github.saibende.fileroute.internal.storage.LocalTempFileCleaner;
 import io.github.saibende.fileroute.internal.storage.S3StorageProvider;
 import io.github.saibende.fileroute.internal.token.JwtUploadTokenService;
 import io.github.saibende.fileroute.internal.web.FileRouteController;
@@ -67,6 +68,7 @@ class FileRouteAutoConfigurationTest {
               assertThat(context).hasSingleBean(FileRouteStorage.class);
               assertThat(context).hasSingleBean(FileRouteController.class);
               assertThat(context).hasSingleBean(LocalStorageController.class);
+              assertThat(context).doesNotHaveBean(LocalTempFileCleaner.class);
               assertThat(context).doesNotHaveBean(S3Client.class);
               assertThat(context).doesNotHaveBean(S3Presigner.class);
               assertThat(context).doesNotHaveBean(S3StorageProvider.class);
@@ -116,6 +118,26 @@ class FileRouteAutoConfigurationTest {
               assertThat(properties.getLocal().getPublicBaseUrl())
                   .isEqualTo("https://files.example.com");
               assertThat(context).hasSingleBean(LocalStorageController.class);
+            });
+  }
+
+  @Test
+  void enablesLocalTempCleanerOnlyWhenConfigured() {
+    contextRunner()
+        .withPropertyValues(
+            "fileroute.cleanup.enabled=true",
+            "fileroute.cleanup.stale-temp-age=2h",
+            "fileroute.cleanup.interval=15m")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).hasSingleBean(LocalTempFileCleaner.class);
+              FileRouteProperties.Cleanup cleanup =
+                  context.getBean(FileRouteProperties.class).getCleanup();
+              assertThat(cleanup.isEnabled()).isTrue();
+              assertThat(cleanup.getStaleTempAge()).isEqualTo(Duration.ofHours(2));
+              assertThat(cleanup.getInterval()).isEqualTo(Duration.ofMinutes(15));
+              assertThat(context.getBean(LocalTempFileCleaner.class).isRunning()).isTrue();
             });
   }
 
@@ -244,6 +266,29 @@ class FileRouteAutoConfigurationTest {
     assertConfigurationFailure(
         contextRunner().withPropertyValues("fileroute.download-url-ttl=8d"),
         "fileroute.download-url-ttl must not exceed 7 days");
+  }
+
+  @Test
+  void rejectsNonPositiveCleanupDurations() {
+    assertConfigurationFailure(
+        contextRunner()
+            .withPropertyValues(
+                "fileroute.cleanup.stale-temp-age=0s", "fileroute.cleanup.interval=0s"),
+        "fileroute.cleanup.stale-temp-age must be greater than zero",
+        "fileroute.cleanup.interval must be greater than zero");
+  }
+
+  @Test
+  void rejectsCleanupWhenProviderIsNotLocal() {
+    assertConfigurationFailure(
+        contextRunner()
+            .withPropertyValues(
+                "fileroute.provider=s3",
+                "fileroute.signing-secret=" + SECRET,
+                "fileroute.s3.bucket=uploads",
+                "fileroute.s3.region=auto",
+                "fileroute.cleanup.enabled=true"),
+        "fileroute.cleanup.enabled is only supported when fileroute.provider is local");
   }
 
   @Test

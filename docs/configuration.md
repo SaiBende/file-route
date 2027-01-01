@@ -143,6 +143,26 @@ These settings are validated when `fileroute.provider=local`.
 
 Local storage is for development only. It is not designed for multiple application instances, shared-disk coordination, or production retention requirements.
 
+### Local temporary-file cleanup
+
+Interrupted local uploads can leave `upload-*.part` or `metadata-*.part` files in the hidden `.fileroute-tmp` directory. The starter can optionally sweep stale temporary files:
+
+| Property | Default | Description |
+|---|---|---|
+| `fileroute.cleanup.enabled` | `false` | Enables the periodic local temporary-file sweep. Only valid when `fileroute.provider=local`. |
+| `fileroute.cleanup.stale-temp-age` | `24h` | Age after which an abandoned temporary file becomes eligible for removal. Must be greater than zero. |
+| `fileroute.cleanup.interval` | `1h` | Delay between sweeps. The first sweep runs after one interval. Must be greater than zero. |
+
+```yaml
+fileroute:
+  cleanup:
+    enabled: true
+    stale-temp-age: 24h
+    interval: 1h
+```
+
+The sweep only removes stale managed temporary files from `.fileroute-tmp`. It skips files belonging to active uploads, never deletes completed objects or metadata, and ignores unrelated files. Keep `stale-temp-age` longer than the longest upload your application allows. Cleanup is disabled by default and is rejected when `fileroute.provider=s3`; use bucket lifecycle rules for S3-compatible storage instead.
+
 ### `fileroute.local.public-base-url`
 
 When set, the callback's `StoredFile.publicUrl()` and the complete response's `file.publicUrl` are built as:

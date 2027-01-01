@@ -57,7 +57,7 @@ The uploaded file is stored under `fileroute.local.root` (default `.fileroute/up
 http://localhost:8080/api/uploads/files/{key}
 ```
 
-The local provider keeps internal temporary and metadata directories under the same root. Leave them alone while the application is running.
+The local provider keeps internal temporary and metadata directories under the same root. Leave them alone while the application is running. If a local process is interrupted mid-upload, opt in to the temporary-file sweep with `fileroute.cleanup.enabled=true` (see [Configuration reference](configuration.md)); it removes only stale managed temp files and never deletes completed uploads.
 
 ### See the error contract
 

@@ -250,14 +250,22 @@ The starter never changes bucket ACLs or policies. A private bucket is the safe 
 
 ### Add lifecycle cleanup
 
-Objects can exist without a successful completion:
+Bucket lifecycle rules are the primary backstop for abandoned uploads in S3-compatible storage. Objects can exist without a successful completion:
 
 - the browser uploads but never calls complete;
 - completion fails and the client never retries;
 - a size/type mismatch deletion fails;
-- the application crashes between PUT and complete.
+- the application crashes between upload and complete.
 
-Add a lifecycle rule scoped to the upload prefix to expire abandoned objects and clean up old versions if bucket versioning is enabled. Test the rule against your retention requirements; the starter does not know which objects your application considers committed.
+Presigned `POST` policies with `content-length-range` prevent oversized uploads in that mode, and presigned `PUT` targets expire, but neither stops a client from uploading an object and never calling complete. The starter has no background S3 cleanup job and cannot tell which objects your application considers committed.
+
+Configure a lifecycle rule scoped to the upload prefix that:
+
+- expires abandoned objects after a retention period that matches your application;
+- cleans up noncurrent versions when bucket versioning is enabled;
+- aborts incomplete multipart uploads if anything other than the starter's single-request PUT/POST uploads can write to the bucket.
+
+If committed objects share the upload prefix, the lifecycle rule also expires them once they reach the configured age. Coordinate the rule with your application's retention or move committed objects to a separate prefix. Always test lifecycle behavior in a non-production bucket first.
 
 ### Consider encryption
 
