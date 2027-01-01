@@ -14,7 +14,7 @@ public class FileRouteProperties {
   /** Whether the File Route starter's auto-configuration and endpoints are enabled. */
   private boolean enabled = true;
 
-  /** Base path for the starter's presign, complete, and local storage endpoints. */
+  /** Base path for the starter's presign, complete, local storage, and local download endpoints. */
   private String basePath = "/api/uploads";
 
   /** Storage provider name: local or s3. */
@@ -25,9 +25,8 @@ public class FileRouteProperties {
 
   /**
    * Previous completion-token signing secrets still accepted for verification during rotation.
-   *
-   * <p>Tokens carry a derived {@code kid} header; the active secret signs new tokens while any
-   * listed previous secret verifies tokens issued before the rotation.
+   * Tokens carry a derived kid header; the active secret signs new tokens, and listed previous
+   * secrets verify tokens issued before rotation.
    */
   private List<String> previousSigningSecrets = new ArrayList<>();
 
@@ -263,8 +262,8 @@ public class FileRouteProperties {
     private String publicBaseUrl;
 
     /**
-     * Whether upload targets use S3 presigned {@code POST} forms with a {@code
-     * content-length-range} policy instead of presigned {@code PUT} URLs.
+     * Whether upload targets use S3 presigned POST forms with a content-length-range policy instead
+     * of presigned PUT URLs.
      */
     private boolean presignedPost;
 

@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Planned hardening release; the POMs are set to `0.2.0`. The v0.1 HTTP contract remains backward compatible.
+
+### Added
+
+- Opt-in S3 presigned `POST` upload targets through `fileroute.s3.presigned-post=true` (default `false`). The signed SigV4 policy fixes the bucket, key, `Content-Type`, and exact `["content-length-range", size, size]`; presign responses add an optional `fields` map and omit it for `PUT` targets. Added `AwsCredentialsProvider` auto-configuration for POST policy signing.
+- Signed download URLs for private objects through the auto-configured `FileRouteStorage` bean (`presignDownload(key)` and `presignDownload(key, ttl)`) with `fileroute.download-url-ttl` (default `15m`, maximum 7 days). S3 returns presigned `GET` URLs for prefixed keys; local mode serves HMAC-signed links from `GET {basePath}/local/download/{key}` with constant-time verification, safe serving headers, `403 DOWNLOAD_LINK_INVALID`, and `410 DOWNLOAD_LINK_EXPIRED`, independent of `serve-files`.
+- Magic-byte validation at completion for common image, document, archive, audio, and video MIME types, enabled by default through `fileroute.validation.verify-file-signatures`. Added the `StorageProvider.readPrefix` SPI extension and local/S3 ranged prefix reads; mismatches return `422 CONTENT_TYPE_MISMATCH` and attempt best-effort deletion.
+- Completion-token signing-key rotation: tokens carry a derived `kid` header, the active `fileroute.signing-secret` signs new tokens, and `fileroute.previous-signing-secrets` verifies older tokens. Unknown `kid` values are rejected; previous secrets are validated for length, blanks, duplicates, and equality with the active secret.
+- Optional disabled-by-default local stale temporary-file cleanup (`fileroute.cleanup.enabled`, `stale-temp-age=24h`, `interval=1h`). The sweep removes only old managed `upload-*.part`/`metadata-*.part` files, skips active uploads, never deletes completed objects, and is rejected for non-local providers.
+- Documentation for S3 bucket lifecycle rules as the abandoned-upload backstop, presigned POST, signed downloads, magic-byte validation, key rotation, and local cleanup.
+
+### Changed
+
+- Completion tokens now require the derived `kid` header. Tokens minted by 0.1.x without `kid` are rejected as `TOKEN_INVALID`; drain in-flight uploads before a rolling 0.2.0 upgrade. `previous-signing-secrets` only verifies tokens that carry a known `kid`.
+- Updated the sample application to return and display a signed download link, handle presigned POST targets with `FormData`, and cover magic-byte rejection in tests.
+- Updated the repository-only TypeScript helper with optional `PresignedUpload.fields`, multipart POST upload handling, `resolveUrl`, and `PresignedDownload` types.
+- Updated configuration metadata Javadoc, startup diagnostics (`downloadUrlTtl`), and CI to run tests and frontend type-checking.
+
+### Security
+
+- Presigned POST policies now allow S3-compatible storage to enforce exact upload sizes at the bucket instead of relying only on post-upload verification.
+- Magic-byte validation rejects declared MIME types whose leading bytes do not match, while continuing to document that it is not malware scanning or full file validation.
+- Signed download URLs keep buckets private and give applications a server-side way to issue short-lived access links after authorization.
+- Signing-key rotation allows retiring completion-token secrets without immediately invalidating in-flight tokens; local download links are tied to the active secret and invalidate on rotation.
+- Documented remaining limitations: default presigned PUT post-upload size verification, at-least-once callbacks with `uploadId` idempotency, signed-not-encrypted metadata, separate starter and bucket CORS, bearer download links, no built-in rate limiting or S3 cleanup job, and no end-to-end typed route code generation.
+
 ## [0.1.1] - 2026-12-25
 
 ### Security

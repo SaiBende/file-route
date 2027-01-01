@@ -25,7 +25,7 @@ Describe any alternative solutions or workarounds you have considered.
 ## Scope and compatibility
 
 - Does this affect `docs/HTTP_CONTRACT.md`, `fileroute.*` configuration keys, error codes, or the completion-token/metadata model?
-- Is this intended for the v0.1 line or a future release?
+- Is this intended for the current release line or a future release?
 - Does it need new storage-provider behavior or new dependencies?
 
 ## Contribution
@@ -36,5 +36,5 @@ Describe any alternative solutions or workarounds you have considered.
 ## Checklist
 
 - [ ] I searched existing issues and documentation before opening this request.
-- [ ] I checked whether the behavior is already covered or intentionally excluded by the v0.1 limitations.
+- [ ] I checked whether the behavior is already covered or intentionally excluded by the documented limitations.
 - [ ] I removed any secrets or sensitive values from this request.

@@ -1,10 +1,14 @@
-# File Route HTTP Contract — v0.1.0
+# File Route HTTP Contract — v0.1.0 with 0.2.0 Hardening Extensions
 
-- **Status:** Frozen for v0.1.0
+- **Status:** v0.1.0 core frozen; backward-compatible additions in 0.2.0
 - **Scope:** Spring Boot 4.2, servlet MVC
 - **Base path:** Configurable via `fileroute.base-path`, default `/api/uploads`
 
 All request and response bodies are JSON unless stated otherwise. Sizes are bytes. Timestamps are ISO-8601 UTC. Route slugs match `[a-z0-9](?:[a-z0-9-]*[a-z0-9])?`.
+
+> **Compatibility:** The v0.1.0 request/response shapes and existing configuration defaults remain unchanged. Release 0.2.0 adds opt-in and additive behavior only: presigned `POST` targets (`fileroute.s3.presigned-post=true`, default off), application-issued signed download URLs (S3 presigned `GET` or the local download endpoint), magic-byte validation at completion (enabled by default, configurable), `kid` in the completion-token header with optional previous verification secrets, and optional local temporary-file cleanup. Items marked **0.2.0 extension** below are additions, not replacements for the frozen v0.1 behavior.
+>
+> **Operational changes in 0.2.0:** Completion tokens now require a `kid` header; tokens minted by 0.1.x without one are rejected as `TOKEN_INVALID`, so drain in-flight uploads before a rolling upgrade completes. Magic-byte validation is enabled by default and can reject a declared type whose stored bytes do not match a known signature.
 
 ## 1. Route configuration
 
@@ -83,12 +87,38 @@ Successful response:
 
 The client must:
 
-- send the returned `headers` exactly, without adding or changing signed headers
+- send the returned `headers` exactly, without adding or changing signed headers for a `PUT` target
 - use the returned `method`
 - upload the bytes to the returned `url`
 - keep the completion token out of URLs and logs
 
-For local storage, the URL points to the starter's local upload endpoint and the headers include `Authorization: Bearer <completion-token>`.
+**0.2.0 extension — presigned POST:** When `fileroute.s3.presigned-post=true`, each S3 upload target has `method: "POST"`, an empty `headers` object, and a `fields` object instead:
+
+```json
+{
+  "uploadId": "01J8Z3K4M5N6P7Q8R9S0T1U2V3",
+  "url": "https://my-app-bucket.s3.ap-south-1.amazonaws.com/",
+  "method": "POST",
+  "headers": {},
+  "fields": {
+    "key": "uploads/user-avatar/2026/12/01J8Z3K4M5N6P7Q8R9S0T1U2V3.png",
+    "Content-Type": "image/png",
+    "x-amz-algorithm": "AWS4-HMAC-SHA256",
+    "x-amz-credential": "...",
+    "x-amz-date": "...",
+    "policy": "...",
+    "x-amz-signature": "..."
+  },
+  "expiresAt": "2026-12-10T12:15:00Z",
+  "token": "<completion-token>"
+}
+```
+
+`fields` contains `key`, `Content-Type`, `x-amz-algorithm`, `x-amz-credential`, `x-amz-date`, the base64 `policy`, and `x-amz-signature`; `x-amz-security-token` is included when session credentials are used. The signed policy fixes the bucket, key, `Content-Type`, and exact `["content-length-range", size, size]`. `fields` is omitted when empty, so v0.1 `PUT` targets keep their original JSON shape.
+
+For a `POST` target, append every entry from `fields` as multipart form fields first, then append the file part named `file` last. Send `multipart/form-data` without setting a manual `Content-Type` header so the browser supplies the multipart boundary.
+
+For local storage, the URL points to the starter's local upload endpoint and the headers include `Authorization: Bearer <completion-token>`. Local targets always use `PUT`.
 
 ## 3. Complete
 
@@ -106,13 +136,14 @@ Content-Type: application/json
 
 Server-side verification:
 
-1. Verify the token signature, expiry, route, upload ID, and storage key.
+1. Verify the token signature, key ID (`kid`) against the active or configured previous signing secrets, expiry, route, upload ID, and storage key.
 2. Verify the token upload ID matches the request body.
 3. Perform a storage HEAD/stat request.
 4. Verify the object exists with the expected size and content type.
-5. Reject and attempt to delete mismatched objects.
-6. Invoke the route callback synchronously.
-7. Return the stored-file description and the callback result as `serverData`.
+5. **0.2.0 extension:** When `fileroute.validation.verify-file-signatures` is enabled (default), read up to the first 64 bytes from storage and, when the declared MIME type has a known signature rule, verify that the leading magic bytes match. Types without a known rule are not checked.
+6. Reject and attempt to delete mismatched objects, including magic-byte mismatches (`422 CONTENT_TYPE_MISMATCH`).
+7. Invoke the route callback synchronously.
+8. Return the stored-file description and the callback result as `serverData`.
 
 Successful response:
 
@@ -148,6 +179,21 @@ Completion is **at-least-once**: retries may invoke the callback again. Handlers
 - Local file serving is optional and controlled by `fileroute.local.serve-files`. When enabled, files are served from `GET {basePath}/files/{key}`. Dangerous inline types such as HTML and SVG are returned with `Content-Disposition: attachment`.
 - The local root must be outside `src/`, path traversal and symbolic links must be rejected, and partial uploads must never be exposed.
 
+### 0.2.0 extension — local signed downloads
+
+`FileRouteStorage.presignDownload(...)` returns a relative local URL when `provider=local`:
+
+```http
+GET {basePath}/local/download/{key}?expires={epochSeconds}&signature={base64url-hmac}
+```
+
+- The signature is HMAC-SHA256 over the key and expiry using a key derived from the active `fileroute.signing-secret`. Local link verification uses constant time and checks expiry after signature.
+- The endpoint works even when `fileroute.local.serve-files=false` and applies the same safe serving headers as the `/files/**` endpoint (`X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=0`, ETag when available, and `Content-Disposition: attachment` for dangerous inline types).
+- A missing, malformed, tampered, or wrong-key link returns `403` with problem code `DOWNLOAD_LINK_INVALID`. A valid link past its expiry returns `410` with problem code `DOWNLOAD_LINK_EXPIRED`.
+- Because it is derived from the active completion signing secret, rotating that secret or restarting with the local ephemeral secret invalidates existing local download links. S3 presigned download URLs are signed with storage credentials and expire on their own schedule.
+
+For `provider=s3`, `FileRouteStorage.presignDownload(...)` returns an absolute presigned `GET` URL for the prefixed object instead. The starter does not expose a public download-issuing endpoint; applications authorize requests and call the `FileRouteStorage` bean server-side.
+
 ## 5. Error contract
 
 Errors use `application/problem+json`:
@@ -174,15 +220,17 @@ Errors use `application/problem+json`:
 | `FILE_COUNT_EXCEEDED` | 400 | More files than the route allows |
 | `FILE_TOO_LARGE` | 413 | Declared or actual size exceeds the limit |
 | `TYPE_NOT_ALLOWED` | 415 | Declared or actual type is not allowed |
-| `TOKEN_INVALID` | 401 | Token is malformed or has a bad signature |
+| `TOKEN_INVALID` | 401 | Token is malformed, has a bad signature, or does not match a configured key ID (`kid`) |
 | `TOKEN_EXPIRED` | 410 | Completion token has expired |
 | `UPLOAD_NOT_FOUND` | 409 | Object does not exist in storage yet |
 | `SIZE_MISMATCH` | 422 | Stored size differs from the token |
-| `CONTENT_TYPE_MISMATCH` | 422 | Stored type differs from the token |
+| `CONTENT_TYPE_MISMATCH` | 422 | Stored type differs from the token, or (0.2.0) stored magic bytes do not match the declared type |
+| `DOWNLOAD_LINK_INVALID` | 403 | 0.2.0 local signed download link is missing, malformed, tampered, or signed with the wrong key |
+| `DOWNLOAD_LINK_EXPIRED` | 410 | 0.2.0 local signed download link is valid but expired |
 | `STORAGE_ERROR` | 502 | Storage operation failed |
 | `INTERNAL_ERROR` | 500 | Unexpected server failure |
 
-Error responses must not include tokens, presigned URLs, secrets, stack traces, or storage credentials.
+Error responses must not include tokens, presigned URLs, download URLs, secrets, stack traces, or storage credentials. Successful presign and complete responses use `Cache-Control: no-store`; applications should also return download-issuing responses with `Cache-Control: no-store`.
 
 ## 6. Configuration surface
 
@@ -192,8 +240,10 @@ fileroute:
   base-path: /api/uploads
   provider: local # local | s3
   signing-secret: ${FILEROUTE_SECRET}
+  previous-signing-secrets: []
   upload-url-ttl: 15m
   completion-token-ttl: 1h
+  download-url-ttl: 15m
   cors:
     allowed-origins:
       - http://localhost:5173
@@ -206,6 +256,13 @@ fileroute:
     path-style-access: false
     prefix: uploads/
     public-base-url: https://cdn.example.com
+    presigned-post: false
+  validation:
+    verify-file-signatures: true
+  cleanup:
+    enabled: false
+    stale-temp-age: 24h
+    interval: 1h
   local:
     root: .fileroute/uploads
     public-base-url: http://localhost:8080/api/uploads/files
@@ -215,18 +272,23 @@ fileroute:
 Rules:
 
 - `provider=s3` requires bucket, region, and a signing secret.
-- `provider=local` may omit the secret; an ephemeral secret is generated with a warning.
+- `provider=local` may omit the secret; an ephemeral secret is generated with a warning. Local completion tokens and signed download links do not survive a restart in that case.
+- `fileroute.previous-signing-secrets` is verification-only; each entry must be at least 32 bytes, non-blank, unique, and different from the active secret. New tokens are signed only with the active secret.
 - Route limits cannot exceed `fileroute.limits.max-file-size`.
-- Storage credentials come from the AWS default chain or a user-provided `S3Client` bean, not from this YAML.
-- CORS for the starter endpoints is separate from bucket CORS. Bucket CORS must allow the browser `PUT` and signed headers.
-- A presigned PUT cannot enforce size before upload. v0.1 validates after upload and deletes rejected objects; presigned POST policies are deferred to v0.2.
+- `fileroute.download-url-ttl` defaults to 15 minutes and accepts values greater than zero up to 7 days. `FileRouteStorage.presignDownload(key, ttl)` applies the same bounds per call.
+- Storage credentials come from the AWS default chain or user-provided `S3Client` / `S3Presigner` / `AwsCredentialsProvider` beans, not from this YAML. Presigned POST signing resolves credentials from the configured `AwsCredentialsProvider`.
+- CORS for the starter endpoints is separate from bucket CORS. Bucket CORS must allow the browser `PUT` and signed headers by default, or `POST` when `fileroute.s3.presigned-post=true`, and `GET` if frontend code fetches signed download URLs cross-origin.
+- By default a presigned `PUT` cannot enforce size before upload. 0.2.0 adds opt-in `fileroute.s3.presigned-post=true`, which signs a POST policy with exact `content-length-range` so oversized or truncated bodies are rejected at storage. Completion still verifies existence, size, content type, and magic bytes and deletes mismatches best-effort.
+- `fileroute.cleanup.enabled=true` is only valid for `provider=local` and sweeps stale managed temporary files from the local temp directory. S3-compatible storage relies on bucket lifecycle rules rather than a starter cleanup job.
+- No WebFlux, multipart/resumable upload protocol, or built-in background S3 cleanup is provided.
 
-## 7. Frozen v0.1 decisions
+## 7. Frozen v0.1 decisions and 0.2.0 boundaries
 
 - Spring Boot 4.2, servlet MVC only.
 - Batch presign, per-file complete.
 - Synchronous callback, at-least-once, typed `serverData`.
-- JWT HS256 completion token with typed metadata as defined in ADR-0001.
-- Presigned `PUT`; v0.2 may add presigned POST and multipart/resumable uploads.
-- Private storage by default; public URL only when configured.
-- Minimal TypeScript helper lives in the repo/sample for v0.1; a published React package is v0.2.
+- JWT HS256 completion token with typed metadata as defined in ADR-0001. 0.2.0 adds a derived `kid` header and `previous-signing-secrets` verification without changing the claims or token transport.
+- Presigned `PUT` remains the default; 0.2.0 adds opt-in presigned `POST` with exact `content-length-range`. Resumable/multipart uploads and S3 background cleanup are still not provided.
+- Private storage by default; public URL only when configured. 0.2.0 adds application-issued time-limited download URLs (`FileRouteStorage`) for S3 and local storage; authorization before issuing remains the application's responsibility.
+- Minimal TypeScript helper remains repository/sample code, not a published npm/React package; route slugs and callback result types are not generated.
+- Magic-byte validation is a consistency check, not malware scanning, full file parsing, or image sanitization.

@@ -58,11 +58,13 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 /**
  * S3-compatible storage provider for AWS S3, Cloudflare R2, and MinIO.
  *
- * <p>Uploads are presigned directly against the configured bucket using a single {@code PUT}. The
- * provider applies the configured key prefix to every object operation while keeping the
- * provider-neutral storage key unprefixed. Optional public URLs use the configured base URL and the
- * full prefixed object key. Signing secrets, tokens, presigned URLs, and credentials are never
- * logged.
+ * <p>Uploads are presigned directly against the configured bucket using a single {@code PUT} by
+ * default, or an opt-in presigned {@code POST} policy with an exact {@code content-length-range}.
+ * The provider also issues presigned {@code GET} download URLs and reads short object prefixes for
+ * magic-byte validation. It applies the configured key prefix to every object operation while
+ * keeping the provider-neutral storage key unprefixed. Optional public URLs use the configured base
+ * URL and the full prefixed object key. Signing secrets, tokens, presigned URLs, POST fields, and
+ * credentials are never logged.
  *
  * <p>This is an internal type. It is public so auto-configuration and tests can use it across
  * packages, but it is not part of the supported public API.
@@ -93,8 +95,8 @@ public final class S3StorageProvider implements StorageProvider {
   /**
    * Creates an S3-compatible provider from clients and starter properties.
    *
-   * @param s3Client client used for HEAD verification and deletion
-   * @param s3Presigner presigner used to create direct upload URLs
+   * @param s3Client client used for HEAD verification, deletion, and prefix reads
+   * @param s3Presigner presigner used to create direct upload and download targets
    * @param properties starter configuration
    * @throws FileRouteConfigurationException when required S3 settings or TTLs are invalid
    */
@@ -106,8 +108,8 @@ public final class S3StorageProvider implements StorageProvider {
   /**
    * Creates an S3-compatible provider with credentials used for presigned POST policy signing.
    *
-   * @param s3Client client used for HEAD verification and deletion
-   * @param s3Presigner presigner used to create direct upload URLs
+   * @param s3Client client used for HEAD verification, deletion, and prefix reads
+   * @param s3Presigner presigner used to create direct upload and download targets
    * @param credentialsProvider credentials resolved when creating presigned POST targets
    * @param properties starter configuration
    * @throws FileRouteConfigurationException when required S3 settings or TTLs are invalid
@@ -164,13 +166,15 @@ public final class S3StorageProvider implements StorageProvider {
 
     log.info(
         "S3-compatible file storage is active [bucket={}, region={}, endpointConfigured={},"
-            + " pathStyleAccess={}, prefixConfigured={}, publicUrlConfigured={}]",
+            + " pathStyleAccess={}, prefixConfigured={}, publicUrlConfigured={},"
+            + " presignedPost={}]",
         bucket,
         s3.getRegion().trim(),
         !isBlank(s3.getEndpoint()),
         s3.isPathStyleAccess(),
         !prefix.isEmpty(),
-        publicBaseUrl != null);
+        publicBaseUrl != null,
+        presignedPost);
   }
 
   @Override

@@ -50,7 +50,10 @@
               accept="image/jpeg,image/png,image/webp"
               required
             />
-            <p class="hint">JPEG, PNG, or WebP. Maximum 5 MB, one file.</p>
+            <p class="hint">
+              JPEG, PNG, or WebP. Maximum 5 MB, one file. The starter verifies the
+              file signature at completion and returns a short-lived signed download link.
+            </p>
           </div>
 
           <button id="uploadButton" type="submit">Upload avatar</button>
@@ -60,7 +63,7 @@
 
         <ol id="steps" class="steps" aria-label="Upload progress">
           <li data-step="presign">Presign</li>
-          <li data-step="put">PUT bytes</li>
+          <li data-step="put">Upload bytes</li>
           <li data-step="complete">Complete</li>
           <li data-step="callback">Callback result</li>
         </ol>

@@ -100,14 +100,27 @@
       activeStep = "put";
       setStep("put", "active");
       setStatus(`Uploading ${file.name} (${formatBytes(file.size)})…`, "working");
-      const targetUrl = new URL(upload.url, window.location.origin).toString();
+      const targetUrl = /^https?:\/\//i.test(upload.url)
+        ? upload.url
+        : new URL(upload.url, window.location.origin).toString();
       let uploadResponse;
       try {
-        uploadResponse = await fetch(targetUrl, {
-          method: upload.method || "PUT",
-          headers: upload.headers || {},
-          body: file,
-        });
+        if (String(upload.method || "PUT").toUpperCase() === "POST") {
+          const form = new FormData();
+          const fields = upload.fields && typeof upload.fields === "object" ? upload.fields : {};
+          Object.entries(fields).forEach(([name, value]) => {
+            form.append(name, String(value));
+          });
+          // S3-compatible POST policies expect the file part last.
+          form.append("file", file);
+          uploadResponse = await fetch(targetUrl, { method: "POST", body: form });
+        } else {
+          uploadResponse = await fetch(targetUrl, {
+            method: upload.method || "PUT",
+            headers: upload.headers || {},
+            body: file,
+          });
+        }
       } catch (networkError) {
         throw new Error(`Upload request failed: ${networkError.message}`);
       }
@@ -261,6 +274,7 @@
     const file = complete.file || {};
     const serverData = complete.serverData || {};
     const avatarUrl = serverData.avatarUrl || file.publicUrl || "";
+    const downloadUrl = serverData.downloadUrl || "";
 
     elements.resultSummary.replaceChildren();
     appendSummary("Upload ID", complete.uploadId || serverData.uploadId || "—");
@@ -284,9 +298,13 @@
       "Public URL",
       avatarUrl || "Not configured (private storage)",
     );
+    appendSummary("Signed download URL", downloadUrl || "—");
+    if (serverData.downloadExpiresAt) {
+      appendSummary("Download expires", serverData.downloadExpiresAt);
+    }
     elements.resultJson.textContent = JSON.stringify(complete, null, 2);
 
-    const safeUrl = safeHttpUrl(avatarUrl);
+    const safeUrl = safeHttpUrl(downloadUrl || avatarUrl);
     if (safeUrl) {
       elements.avatarPreview.onerror = () => {
         elements.previewArea.hidden = true;

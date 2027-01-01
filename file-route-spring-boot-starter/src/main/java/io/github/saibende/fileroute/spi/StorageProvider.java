@@ -22,7 +22,8 @@ public interface StorageProvider {
    * Creates an upload target for one file.
    *
    * @param request upload data including the completion token
-   * @return the upload URL, method, required headers, and expiry
+   * @return the upload target including URL, method, required headers or POST form fields, and
+   *     expiry
    * @throws StorageException when the target cannot be created
    */
   PresignedUpload presign(PresignRequest request);

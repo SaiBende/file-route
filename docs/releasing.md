@@ -40,11 +40,11 @@ The release profile uses `central-publishing-maven-plugin` with `autoPublish=fal
 
 ## Versioning
 
-The POMs currently contain the latest release version, `0.1.1`. Before publishing a new release:
+The POMs currently contain the prepared release version, `0.2.0`; the latest published release is `0.1.1`. Before publishing a new release:
 
-1. Confirm the version in the root `pom.xml` and the `<parent>` version in `file-route-spring-boot-starter/pom.xml` and `sample-app/pom.xml` is the intended non-SNAPSHOT version (for the next release, update it from `0.1.1`).
+1. Confirm the version in the root `pom.xml` and the `<parent>` version in `file-route-spring-boot-starter/pom.xml` and `sample-app/pom.xml` is the intended non-SNAPSHOT version (currently `0.2.0`).
 2. Confirm the dependency snippets in `README.md` and `docs/quickstart.md` match the version being released.
-3. After the Central deployment is approved, replace `Unreleased` at the top of `CHANGELOG.md` with the release version and date.
+3. After the Central deployment is approved, replace `Unreleased` at the top of `CHANGELOG.md` with the release version and date and update the README/quickstart published-release notes.
 4. Commit the release preparation and, after the deployment is approved, tag the release.
 
 For the next development cycle, move the POM versions to the next SNAPSHOT version and add a new `Unreleased` section to `CHANGELOG.md`.
@@ -83,7 +83,7 @@ Confirm the release version is accepted by the release profile:
 ./mvnw -B validate -P release
 ```
 
-This should pass `enforce-release-version` for the current release version (for example, `0.1.1`) and make no upload request. The rule fails at `validate` if a future version accidentally ends in `SNAPSHOT`.
+This should pass `enforce-release-version` for the current release version (for example, `0.2.0`) and make no upload request. The rule fails at `validate` if a future version accidentally ends in `SNAPSHOT`.
 
 ## Publish
 
@@ -109,11 +109,11 @@ The plugin logs the deployment ID and URL. Check that the deployment contains on
 
 1. Review the validated deployment in the Central Portal and approve it for publishing.
 2. Wait for the Central Portal to report the release as published.
-3. Create and push the release tag `v<version>` (for `0.1.1`, `v0.1.1`):
+3. Create and push the release tag `v<version>` (for `0.2.0`, `v0.2.0`):
 
    ```bash
-   git tag v0.1.1
-   git push origin v0.1.1
+   git tag v0.2.0
+   git push origin v0.2.0
    ```
 
 4. Update `CHANGELOG.md` to replace `Unreleased` with the release version and date, then create a GitHub release using that section.

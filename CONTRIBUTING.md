@@ -11,7 +11,7 @@ By participating in this project, you agree to follow the [Code of Conduct](CODE
 - **Improve documentation:** fix unclear steps, add examples, or report commands that do not work as written.
 - **Submit code:** fork the repository, create a focused branch, add tests, and open a pull request using the PR template.
 
-For larger changes or anything that affects `docs/HTTP_CONTRACT.md`, `fileroute.*` configuration keys, error codes, or the completion-token/metadata model, open an issue to discuss the design before writing a large pull request. The v0.1 contract is intentionally frozen.
+For larger changes or anything that affects `docs/HTTP_CONTRACT.md`, `fileroute.*` configuration keys, error codes, or the completion-token/metadata model, open an issue to discuss the design before writing a large pull request. The v0.1 contract is intentionally frozen; new behavior should be additive and backward compatible.
 
 ## Development setup
 
@@ -54,7 +54,7 @@ On macOS or Linux:
 
 ### TypeScript helper
 
-The helper in `frontend/` is repository/sample code for v0.1 and is not a published npm package. To type-check it:
+The helper in `frontend/` is repository/sample code and is not a published npm package. To type-check it:
 
 ```bash
 cd frontend
@@ -111,7 +111,7 @@ Within the starter:
 - Preserve stable error codes and the `ProblemDetail` response shape.
 - Keep `fileroute.*` property names, defaults, and validation behavior documented in [docs/configuration.md](docs/configuration.md) and configuration metadata in sync with any intentional change.
 - When changing behavior, update the relevant docs and `CHANGELOG.md`.
-- Be explicit about v0.1 limitations. Do not describe post-upload S3 size verification as prevention, or describe completion metadata as confidential.
+- Be explicit about current limitations. Do not describe default presigned PUT post-upload S3 size verification as prevention, describe magic-byte checks as malware scanning, describe completion metadata as confidential, or describe signed download links as authorization.
 
 ### Secrets and local files
 

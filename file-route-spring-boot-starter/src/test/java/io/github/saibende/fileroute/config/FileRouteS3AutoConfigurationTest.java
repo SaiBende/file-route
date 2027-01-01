@@ -327,7 +327,8 @@ class FileRouteS3AutoConfigurationTest {
                   .contains(
                       "S3-compatible file storage is active [bucket=uploads, region=us-east-1,"
                           + " endpointConfigured=true, pathStyleAccess=true,"
-                          + " prefixConfigured=true, publicUrlConfigured=true]")
+                          + " prefixConfigured=true, publicUrlConfigured=true,"
+                          + " presignedPost=false]")
                   .doesNotContain(SECRET)
                   .doesNotContain("test-secret-key")
                   .doesNotContain("completion-token")

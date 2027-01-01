@@ -48,6 +48,6 @@ Paste only sanitized output. Do not include `Authorization` headers, completion 
 ## Checklist
 
 - [ ] I searched existing issues and documentation before opening this report.
-- [ ] I read the v0.1 limitations in `docs/security.md`.
+- [ ] I read the documented limitations in `docs/security.md`.
 - [ ] I removed secrets, tokens, presigned URLs, and credentials from this report.
 - [ ] This is not a security vulnerability report (see `SECURITY.md` for private reporting).

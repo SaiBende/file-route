@@ -1,10 +1,11 @@
 /**
- * Minimal framework-agnostic browser helper for file-route-spring-boot-starter v0.1.
+ * Minimal framework-agnostic browser helper for file-route-spring-boot-starter.
  *
  * <p>This file lives in the repository as sample code; it is not a published npm package. It
- * follows the frozen v0.1 HTTP flow: runtime route config, batch presign, a single PUT with the
- * exact returned headers, and one completion request per file. Route slugs and `serverData` types
- * are not generated; supply the result type at the call site.
+ * follows the v0.1 HTTP flow plus its backward-compatible hardening extensions: runtime route
+ * config, batch presign, one direct PUT with the exact returned headers or one multipart POST with
+ * the returned form fields, and one completion request per file. Route slugs and `serverData`
+ * types are not generated; supply the result type at the call site.
  */
 
 export const DEFAULT_BASE_PATH = "/api/uploads";
@@ -32,8 +33,19 @@ export interface PresignedUpload {
   url: string;
   method: string;
   headers: Record<string, string>;
+  /** Signed form fields for a POST target; absent for PUT targets. */
+  fields?: Record<string, string>;
   expiresAt: string;
   token: string;
+}
+
+/**
+ * Time-limited download target returned by an application endpoint or callback. Applications issue
+ * these with the starter's server-side `FileRouteStorage` bean after authorizing the request.
+ */
+export interface PresignedDownload {
+  url: string;
+  expiresAt: string;
 }
 
 /** Response from `POST {basePath}/{slug}/presign`. */
@@ -124,12 +136,13 @@ export interface FileRouteClientOptions {
   baseUrl?: string;
   /**
    * Headers added only to starter endpoint requests, such as auth or tenant headers. They are
-   * never added to the storage PUT; that request uses only the presign response's exact headers.
+   * never added to the storage PUT or POST; PUT uses only the presign response's exact headers and
+   * POST sends only the signed form fields plus the file part.
    */
   headers?: HeaderSource;
   /**
    * Fetch credentials mode for starter endpoint requests (for example `"include"` for
-   * cross-origin cookie auth). Never applied to the storage PUT.
+   * cross-origin cookie auth). Never applied to the storage PUT or POST.
    */
   credentials?: RequestCredentials;
   /** Fetch implementation; defaults to `globalThis.fetch`. */
@@ -147,11 +160,12 @@ export type RouteValidationConfig = Pick<
 >;
 
 /**
- * Minimal client for the v0.1 HTTP contract.
+ * Minimal client for the starter HTTP contract.
  *
  * <p>`upload` and `uploadOne` fetch the route config, validate the files locally, presign the
- * batch, PUT each file, and complete each upload sequentially. There are no automatic retries and
- * no upload progress events. Use `presign` and `complete` directly for a custom flow.
+ * batch, upload each file with the returned PUT or POST target, and complete each upload
+ * sequentially. There are no automatic retries and no upload progress events. Use `presign` and
+ * `complete` directly for a custom flow.
  */
 export class FileRouteClient {
   private readonly apiBase: string;
@@ -239,10 +253,23 @@ export class FileRouteClient {
   }
 
   /**
+   * Resolves a starter-relative URL, such as a local upload or local signed download link, against
+   * the API origin. Absolute storage URLs are returned unchanged.
+   */
+  resolveUrl(url: string): string {
+    if (/^https?:\/\//i.test(url)) {
+      return url;
+    }
+    return new URL(url, this.apiOrigin + "/").toString();
+  }
+
+  /**
    * Runs the full flow for one or more files and returns completion responses in request order.
    *
-   * <p>Each storage PUT sends only the presign response's `headers`, method, and target URL.
-   * Client-level auth headers and credentials are intentionally not applied to that request.
+   * <p>Each storage PUT sends only the presign response's `headers`, method, and target URL. Each
+   * storage POST sends the returned `fields` as multipart form fields followed by the `file` part,
+   * letting the browser set the multipart content type. Client-level auth headers and credentials
+   * are intentionally not applied to storage requests.
    */
   async upload<TServerData = unknown>(
     slug: string,
@@ -288,12 +315,8 @@ export class FileRouteClient {
         });
       }
 
-      const targetUrl = new URL(upload.url, this.apiOrigin + "/").toString();
-      const uploadInit: RequestInit = {
-        method: upload.method,
-        headers: upload.headers,
-        body: file,
-      };
+      const targetUrl = this.resolveUrl(upload.url);
+      const uploadInit = buildUploadInit(upload, file);
       if (options.signal !== undefined) {
         uploadInit.signal = options.signal;
       }
@@ -408,7 +431,7 @@ export class FileRouteClient {
 }
 
 /**
- * Validates files against a runtime route config before presigning. Mirrors the public v0.1
+ * Validates files against a runtime route config before presigning. Mirrors the public starter
  * rules: non-empty batch, per-file positive size and limit, concrete browser MIME type, and route
  * type allow-list. Server validation remains authoritative.
  */
@@ -445,6 +468,31 @@ export function validateFiles(
     }
   }
   return issues;
+}
+
+function buildUploadInit(upload: PresignedUpload, file: File): RequestInit {
+  if (upload.method.toUpperCase() === "POST") {
+    const fields = upload.fields;
+    if (!isRecord(fields)) {
+      throw new FileRouteError("Presigned POST target did not include form fields", {
+        status: 200,
+      });
+    }
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) {
+      if (typeof value !== "string") {
+        throw new FileRouteError("Presigned POST target contained an invalid form field", {
+          status: 200,
+        });
+      }
+      form.append(name, value);
+    }
+    // S3-compatible POST policies expect the file part last.
+    form.append("file", file);
+    return { method: "POST", body: form };
+  }
+
+  return { method: upload.method, headers: upload.headers, body: file };
 }
 
 function defaultFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

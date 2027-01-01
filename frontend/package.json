@@ -2,7 +2,7 @@
   "name": "file-route-helper-example",
   "version": "0.0.0",
   "private": true,
-  "description": "Repo-only TypeScript helper for file-route-spring-boot-starter v0.1; not a published npm package.",
+  "description": "Repo-only TypeScript helper for file-route-spring-boot-starter; not a published npm package.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit"
