@@ -193,6 +193,23 @@ public final class LocalStorageProvider implements StorageProvider {
     }
   }
 
+  @Override
+  public Optional<byte[]> readPrefix(String key, int maxBytes) {
+    if (maxBytes <= 0) {
+      throw new IllegalArgumentException("maxBytes must be greater than zero");
+    }
+    String safeKey = StorageKeys.requireKey(key);
+    Path object = resolveObject(safeKey);
+    if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) {
+      throw new StorageException("Stored object could not be read");
+    }
+    try (InputStream input = Files.newInputStream(object)) {
+      return Optional.of(input.readNBytes(maxBytes));
+    } catch (IOException ex) {
+      throw new StorageException("Stored object could not be read", ex);
+    }
+  }
+
   /**
    * Streams an uploaded object to local storage.
    *

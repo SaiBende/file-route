@@ -49,4 +49,28 @@ public interface StorageProvider {
    * @throws StorageException when the storage backend fails
    */
   void delete(String key);
+
+  /**
+   * Reads up to {@code maxBytes} from the start of a stored object for magic-byte inspection.
+   *
+   * <p>Providers that support content inspection return the bytes read. The default implementation
+   * returns an empty optional to indicate that content inspection is not supported by a custom
+   * provider; the starter then skips magic-byte validation for that provider.
+   *
+   * @param key storage object key
+   * @param maxBytes maximum number of leading bytes to read; must be positive
+   * @return the leading object bytes, or empty when content inspection is not supported
+   * @throws IllegalArgumentException when the key is not a safe relative key or maxBytes is not
+   *     positive
+   * @throws StorageException when the object cannot be read from storage
+   */
+  default Optional<byte[]> readPrefix(String key, int maxBytes) {
+    if (key == null || key.isBlank()) {
+      throw new IllegalArgumentException("key must not be blank");
+    }
+    if (maxBytes <= 0) {
+      throw new IllegalArgumentException("maxBytes must be greater than zero");
+    }
+    return Optional.empty();
+  }
 }

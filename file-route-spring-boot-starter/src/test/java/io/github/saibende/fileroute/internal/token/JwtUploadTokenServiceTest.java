@@ -250,8 +250,7 @@ class JwtUploadTokenServiceTest {
     FileRouteProperties rotationProperties = properties(OTHER_SECRET);
     rotationProperties.setPreviousSigningSecrets(List.of(SECRET));
     JwtUploadTokenService rotated =
-        new JwtUploadTokenService(
-            rotationProperties, fixedClock(NOW.plus(Duration.ofMinutes(10))));
+        new JwtUploadTokenService(rotationProperties, fixedClock(NOW.plus(Duration.ofMinutes(10))));
 
     UploadToken verified = rotated.verify(oldToken, "user-avatar", AvatarMeta.class);
     assertEquals(claims(), verified.claims());
@@ -260,8 +259,7 @@ class JwtUploadTokenServiceTest {
     String newToken = rotated.issue(claims(), null);
     String newKeyId = SignedJWT.parse(newToken).getHeader().getKeyID();
     assertNotEquals(oldKeyId, newKeyId);
-    assertEquals(
-        claims(), rotated.verify(newToken, "user-avatar", AvatarMeta.class).claims());
+    assertEquals(claims(), rotated.verify(newToken, "user-avatar", AvatarMeta.class).claims());
 
     JwtUploadTokenService retired = service(OTHER_SECRET, NOW.plus(Duration.ofMinutes(11)));
     assertThrows(

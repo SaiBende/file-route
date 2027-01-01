@@ -75,6 +75,7 @@ class FileRouteControllerTest {
   private static final String SECRET = "0123456789abcdef0123456789abcdef";
 
   private AnnotationConfigApplicationContext context;
+  private FileRouteRegistry registry;
   private TestRouter router;
   private FakeTokenService tokenService;
   private FakeStorageProvider storageProvider;
@@ -91,7 +92,7 @@ class FileRouteControllerTest {
     properties.setSigningSecret(SECRET);
     properties.getLimits().setMaxFileSize(DataSize.ofMegabytes(10));
 
-    FileRouteRegistry registry = new FileRouteRegistry(context, properties);
+    registry = new FileRouteRegistry(context, properties);
     tokenService = new FakeTokenService();
     storageProvider = new FakeStorageProvider();
     FileRouteController controller =
@@ -829,6 +830,62 @@ class FileRouteControllerTest {
   }
 
   @Test
+  void rejectsAndDeletesObjectWithMismatchedMagicBytes() throws Exception {
+    UploadFixture fixture = presignAvatar(128);
+    storageProvider.put(fixture.key(), 128, "image/png", "\"etag\"", null);
+    storageProvider.putPrefix(fixture.key(), "<html>not a png</html>".getBytes());
+
+    mockMvc
+        .perform(completeRequest("user-avatar", fixture.token(), fixture.uploadId()))
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("CONTENT_TYPE_MISMATCH"))
+        .andExpect(jsonPath("$.title").value("File type mismatch"))
+        .andExpect(
+            jsonPath("$.detail").value("Uploaded file contents do not match the declared type"))
+        .andExpect(jsonPath("$.route").value("user-avatar"))
+        .andExpect(jsonPath("$.uploadId").value(fixture.uploadId()));
+
+    assertEquals(List.of(fixture.key()), storageProvider.deletedKeys);
+    assertEquals(0, router.completeCalls.get());
+  }
+
+  @Test
+  void acceptsObjectWhoseMagicBytesMatchDeclaredType() throws Exception {
+    UploadFixture fixture = presignAvatar(128);
+    storageProvider.put(fixture.key(), 128, "image/png", "\"etag\"", null);
+    storageProvider.putPrefix(
+        fixture.key(), new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+
+    mockMvc
+        .perform(completeRequest("user-avatar", fixture.token(), fixture.uploadId()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.uploadId").value(fixture.uploadId()));
+
+    assertEquals(1, router.completeCalls.get());
+    assertTrue(storageProvider.deletedKeys.isEmpty());
+  }
+
+  @Test
+  void skipsMagicByteValidationWhenDisabled() throws Exception {
+    mockMvc =
+        MockMvcBuilders.standaloneSetup(
+                new FileRouteController(registry, storageProvider, tokenService, false, CLOCK))
+            .addPlaceholderValue("fileroute.base-path", "/api/uploads")
+            .build();
+    UploadFixture fixture = presignAvatar(128);
+    storageProvider.put(fixture.key(), 128, "image/png", "\"etag\"", null);
+    storageProvider.putPrefix(fixture.key(), "not-a-png".getBytes());
+
+    mockMvc
+        .perform(completeRequest("user-avatar", fixture.token(), fixture.uploadId()))
+        .andExpect(status().isOk());
+
+    assertEquals(1, router.completeCalls.get());
+    assertTrue(storageProvider.deletedKeys.isEmpty());
+  }
+
+  @Test
   void stillReturnsMismatchWhenBestEffortDeleteFails() throws Exception {
     UploadFixture fixture = presignAvatar(128);
     storageProvider.put(fixture.key(), 129, "image/png", "\"etag\"", null);
@@ -1015,6 +1072,7 @@ class FileRouteControllerTest {
 
     private final List<PresignRequest> presignRequests = new ArrayList<>();
     private final Map<String, StorageObject> objects = new LinkedHashMap<>();
+    private final Map<String, byte[]> prefixes = new HashMap<>();
     private final List<String> deletedKeys = new ArrayList<>();
     private RuntimeException presignFailure;
     private RuntimeException statFailure;
@@ -1053,8 +1111,22 @@ class FileRouteControllerTest {
       objects.remove(key);
     }
 
+    @Override
+    public Optional<byte[]> readPrefix(String key, int maxBytes) {
+      byte[] prefix = prefixes.get(key);
+      if (prefix == null) {
+        return Optional.empty();
+      }
+      return Optional.of(
+          prefix.length > maxBytes ? java.util.Arrays.copyOf(prefix, maxBytes) : prefix);
+    }
+
     void put(String key, long size, String contentType, String etag, String publicUrl) {
       objects.put(key, new StorageObject(key, size, contentType, etag, publicUrl));
+    }
+
+    void putPrefix(String key, byte[] bytes) {
+      prefixes.put(key, bytes);
     }
   }
 

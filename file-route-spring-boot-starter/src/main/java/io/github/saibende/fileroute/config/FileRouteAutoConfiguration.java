@@ -111,7 +111,11 @@ public class FileRouteAutoConfiguration {
       FileRouteRegistry registry,
       StorageProvider storageProvider,
       UploadTokenService tokenService) {
-    return new FileRouteController(registry, storageProvider, tokenService);
+    return new FileRouteController(
+        registry,
+        storageProvider,
+        tokenService,
+        properties.getValidation() == null || properties.getValidation().isVerifyFileSignatures());
   }
 
   @Bean

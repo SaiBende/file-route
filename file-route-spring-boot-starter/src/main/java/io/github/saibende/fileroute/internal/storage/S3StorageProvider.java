@@ -11,6 +11,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,9 +22,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.util.UriUtils;
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.http.SdkHttpRequest;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
@@ -183,6 +187,35 @@ public final class S3StorageProvider implements StorageProvider {
           DeleteObjectRequest.builder().bucket(bucket).key(objectKey(safeKey)).build());
     } catch (RuntimeException ex) {
       throw new StorageException("Stored object could not be deleted", ex);
+    }
+  }
+
+  @Override
+  public Optional<byte[]> readPrefix(String key, int maxBytes) {
+    if (maxBytes <= 0) {
+      throw new IllegalArgumentException("maxBytes must be greater than zero");
+    }
+    String safeKey = StorageKeys.requireKey(key);
+    try {
+      GetObjectRequest request =
+          GetObjectRequest.builder()
+              .bucket(bucket)
+              .key(objectKey(safeKey))
+              .range("bytes=0-" + (maxBytes - 1))
+              .build();
+      ResponseBytes<GetObjectResponse> response = s3Client.getObjectAsBytes(request);
+      if (response == null) {
+        throw new StorageException("Stored object could not be read");
+      }
+      byte[] bytes = response.asByteArray();
+      if (bytes.length > maxBytes) {
+        bytes = Arrays.copyOf(bytes, maxBytes);
+      }
+      return Optional.of(bytes);
+    } catch (StorageException ex) {
+      throw ex;
+    } catch (RuntimeException ex) {
+      throw new StorageException("Stored object could not be read", ex);
     }
   }
 

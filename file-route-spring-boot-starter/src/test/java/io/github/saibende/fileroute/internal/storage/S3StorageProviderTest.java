@@ -26,11 +26,14 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectResponse;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
@@ -182,6 +185,38 @@ class S3StorageProviderTest {
         .isInstanceOf(StorageException.class)
         .hasMessage("Stored object could not be deleted")
         .hasCauseInstanceOf(S3Exception.class);
+  }
+
+  @Test
+  void readsPrefixedObjectPrefixWithRangeRequestAndWrapsFailures() {
+    S3Client client = mock(S3Client.class);
+    byte[] stored = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 1, 2};
+    when(client.getObjectAsBytes(any(GetObjectRequest.class)))
+        .thenReturn(ResponseBytes.fromByteArray(GetObjectResponse.builder().build(), stored));
+    S3StorageProvider provider =
+        new S3StorageProvider(client, mock(S3Presigner.class), s3Properties(), CLOCK);
+
+    byte[] prefix = provider.readPrefix(KEY, 4).orElseThrow();
+
+    assertThat(prefix).containsExactly((byte) 0x89, 0x50, 0x4E, 0x47);
+    ArgumentCaptor<GetObjectRequest> captor = ArgumentCaptor.forClass(GetObjectRequest.class);
+    verify(client).getObjectAsBytes(captor.capture());
+    assertThat(captor.getValue().bucket()).isEqualTo(BUCKET);
+    assertThat(captor.getValue().key()).isEqualTo("uploads/" + KEY);
+    assertThat(captor.getValue().range()).isEqualTo("bytes=0-3");
+
+    S3Client failingClient = mock(S3Client.class);
+    when(failingClient.getObjectAsBytes(any(GetObjectRequest.class)))
+        .thenThrow(S3Exception.builder().statusCode(403).message("secret-material").build());
+    S3StorageProvider failingProvider =
+        new S3StorageProvider(failingClient, mock(S3Presigner.class), s3Properties(), CLOCK);
+    assertThatThrownBy(() -> failingProvider.readPrefix(KEY, 4))
+        .isInstanceOf(StorageException.class)
+        .hasMessage("Stored object could not be read")
+        .hasMessageNotContaining("secret-material");
+
+    assertThatThrownBy(() -> provider.readPrefix(KEY, 0))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

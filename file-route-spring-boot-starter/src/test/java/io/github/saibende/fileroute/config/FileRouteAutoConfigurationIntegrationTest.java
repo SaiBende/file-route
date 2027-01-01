@@ -81,7 +81,7 @@ class FileRouteAutoConfigurationIntegrationTest {
 
   @Test
   void runsLocalUploadFlowFromYamlConfigurationAlone() throws Exception {
-    byte[] bytes = "hello-task-9".getBytes(StandardCharsets.UTF_8);
+    byte[] bytes = pngBytes("hello-task-9".getBytes(StandardCharsets.UTF_8));
 
     mockMvc
         .perform(get("/api/uploads/user-avatar/config"))
@@ -192,6 +192,14 @@ class FileRouteAutoConfigurationIntegrationTest {
                 .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
         .andExpect(status().isForbidden())
         .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+  }
+
+  private static byte[] pngBytes(byte[] body) {
+    byte[] png = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    byte[] combined = new byte[png.length + body.length];
+    System.arraycopy(png, 0, combined, 0, png.length);
+    System.arraycopy(body, 0, combined, png.length, body.length);
+    return combined;
   }
 
   private Map<String, Object> readJson(MvcResult result) throws Exception {

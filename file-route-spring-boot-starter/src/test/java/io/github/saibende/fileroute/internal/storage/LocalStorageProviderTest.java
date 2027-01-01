@@ -196,6 +196,19 @@ class LocalStorageProviderTest {
   }
 
   @Test
+  void readsLeadingBytesForContentInspection() throws IOException {
+    String key = "user-avatar/2026/12/prefix.png";
+    byte[] bytes = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4};
+    provider.store(key, "image/png", bytes.length, "avatar.png", new ByteArrayInputStream(bytes));
+
+    assertArrayEquals(
+        new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47}, provider.readPrefix(key, 4).orElseThrow());
+    assertEquals(bytes.length, provider.readPrefix(key, 64).orElseThrow().length);
+    assertThrows(IllegalArgumentException.class, () -> provider.readPrefix(key, 0));
+    assertThrows(StorageException.class, () -> provider.readPrefix("missing/file.png", 8));
+  }
+
+  @Test
   void rejectsRootInsideSourceDirectory() {
     FileRouteProperties invalid = properties(tempDir.resolve("src/uploads"));
 

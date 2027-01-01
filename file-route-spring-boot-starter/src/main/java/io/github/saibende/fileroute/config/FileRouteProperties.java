@@ -49,6 +49,9 @@ public class FileRouteProperties {
   /** Global upload limits. */
   private Limits limits = new Limits();
 
+  /** Content validation settings applied at completion. */
+  private Validation validation = new Validation();
+
   /** Returns whether the starter is enabled. */
   public boolean isEnabled() {
     return enabled;
@@ -147,6 +150,15 @@ public class FileRouteProperties {
 
   public void setLimits(Limits limits) {
     this.limits = limits;
+  }
+
+  /** Returns content validation settings applied at completion. */
+  public Validation getValidation() {
+    return validation;
+  }
+
+  public void setValidation(Validation validation) {
+    this.validation = validation;
   }
 
   /** CORS settings for the starter's HTTP endpoints. */
@@ -278,6 +290,25 @@ public class FileRouteProperties {
 
     public void setPublicBaseUrl(String publicBaseUrl) {
       this.publicBaseUrl = publicBaseUrl;
+    }
+  }
+
+  /** Content validation settings applied at completion. */
+  public static class Validation {
+
+    /**
+     * Whether completion verifies that stored bytes match the declared MIME type for types with
+     * well-known file signatures (for example PNG, JPEG, WebP, PDF, and ZIP).
+     */
+    private boolean verifyFileSignatures = true;
+
+    /** Returns whether magic-byte file signature validation is enabled at completion. */
+    public boolean isVerifyFileSignatures() {
+      return verifyFileSignatures;
+    }
+
+    public void setVerifyFileSignatures(boolean verifyFileSignatures) {
+      this.verifyFileSignatures = verifyFileSignatures;
     }
   }
 
