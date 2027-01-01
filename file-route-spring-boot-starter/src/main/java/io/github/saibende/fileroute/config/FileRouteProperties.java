@@ -23,6 +23,14 @@ public class FileRouteProperties {
   /** Secret used to sign completion tokens; omit only for local development. */
   private String signingSecret;
 
+  /**
+   * Previous completion-token signing secrets still accepted for verification during rotation.
+   *
+   * <p>Tokens carry a derived {@code kid} header; the active secret signs new tokens while any
+   * listed previous secret verifies tokens issued before the rotation.
+   */
+  private List<String> previousSigningSecrets = new ArrayList<>();
+
   /** Lifetime of a presigned upload target. */
   private Duration uploadUrlTtl = Duration.ofMinutes(15);
 
@@ -75,6 +83,16 @@ public class FileRouteProperties {
 
   public void setSigningSecret(String signingSecret) {
     this.signingSecret = signingSecret;
+  }
+
+  /** Returns previous verification-only signing secrets, oldest or newest first. */
+  public List<String> getPreviousSigningSecrets() {
+    return previousSigningSecrets;
+  }
+
+  public void setPreviousSigningSecrets(List<String> previousSigningSecrets) {
+    this.previousSigningSecrets =
+        previousSigningSecrets == null ? new ArrayList<>() : previousSigningSecrets;
   }
 
   /** Returns how long a presigned upload target remains valid. */

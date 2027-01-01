@@ -29,7 +29,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -67,6 +69,7 @@ public final class JwtUploadTokenService implements UploadTokenService {
 
   private final byte[] secret;
   private final String keyId;
+  private final Map<String, byte[]> verificationKeys;
   private final Duration completionTokenTtl;
   private final Clock clock;
   private final ObjectMapper objectMapper;
@@ -100,11 +103,41 @@ public final class JwtUploadTokenService implements UploadTokenService {
     }
 
     byte[] resolvedSecret = resolveSecret(properties, errors);
+    Map<String, byte[]> resolvedKeys = new LinkedHashMap<>();
+    if (resolvedSecret != null) {
+      resolvedKeys.put(deriveKeyId(resolvedSecret), resolvedSecret);
+      List<String> previousSecrets = properties.getPreviousSigningSecrets();
+      if (previousSecrets != null) {
+        for (String previousSecret : previousSecrets) {
+          if (previousSecret == null || previousSecret.isBlank()) {
+            errors.add("fileroute.previous-signing-secrets must not contain blank values");
+            continue;
+          }
+          byte[] previousBytes = previousSecret.getBytes(StandardCharsets.UTF_8);
+          if (previousBytes.length < MIN_SECRET_BYTES) {
+            errors.add(
+                "fileroute.previous-signing-secrets entries must be at least "
+                    + MIN_SECRET_BYTES
+                    + " bytes");
+            continue;
+          }
+          String previousKeyId = deriveKeyId(previousBytes);
+          if (resolvedKeys.containsKey(previousKeyId)) {
+            errors.add(
+                "fileroute.previous-signing-secrets must not contain the active secret or"
+                    + " duplicates");
+            continue;
+          }
+          resolvedKeys.put(previousKeyId, previousBytes);
+        }
+      }
+    }
     if (!errors.isEmpty()) {
       throw new FileRouteConfigurationException(errors);
     }
     this.secret = resolvedSecret;
     this.keyId = deriveKeyId(resolvedSecret);
+    this.verificationKeys = Collections.unmodifiableMap(resolvedKeys);
   }
 
   @Override
@@ -160,10 +193,12 @@ public final class JwtUploadTokenService implements UploadTokenService {
     if (!JWSAlgorithm.HS256.equals(header.getAlgorithm())) {
       throw new UploadTokenInvalidException("Completion token uses an unsupported algorithm");
     }
-    if (!keyId.equals(header.getKeyID())) {
+    String tokenKeyId = header.getKeyID();
+    byte[] verificationKey = tokenKeyId == null ? null : verificationKeys.get(tokenKeyId);
+    if (verificationKey == null) {
       throw new UploadTokenInvalidException("Completion token was signed with an unknown key");
     }
-    verifySignature(jwt);
+    verifySignature(jwt, verificationKey);
 
     JWTClaimsSet claims = getClaims(jwt);
     if (!ISSUER.equals(claims.getIssuer())) {
@@ -298,9 +333,9 @@ public final class JwtUploadTokenService implements UploadTokenService {
     }
   }
 
-  private void verifySignature(SignedJWT jwt) {
+  private void verifySignature(SignedJWT jwt, byte[] verificationKey) {
     try {
-      if (!jwt.verify(new MACVerifier(secret))) {
+      if (!jwt.verify(new MACVerifier(verificationKey))) {
         throw new UploadTokenInvalidException("Completion token signature is invalid");
       }
     } catch (JOSEException ex) {

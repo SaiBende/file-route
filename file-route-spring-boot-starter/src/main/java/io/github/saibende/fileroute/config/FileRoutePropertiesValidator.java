@@ -84,6 +84,32 @@ final class FileRoutePropertiesValidator {
     if ("s3".equals(properties.getProvider()) && !configured) {
       errors.add("fileroute.signing-secret is required when fileroute.provider is not local");
     }
+    List<String> previous = properties.getPreviousSigningSecrets();
+    if (previous == null) {
+      return;
+    }
+    List<String> seen = new ArrayList<>();
+    if (configured) {
+      seen.add(secret);
+    }
+    for (String previousSecret : previous) {
+      if (previousSecret == null || previousSecret.isBlank()) {
+        errors.add("fileroute.previous-signing-secrets must not contain blank values");
+        continue;
+      }
+      if (previousSecret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+        errors.add(
+            "fileroute.previous-signing-secrets entries must be at least "
+                + MIN_SECRET_BYTES
+                + " bytes");
+      }
+      if (seen.contains(previousSecret)) {
+        errors.add(
+            "fileroute.previous-signing-secrets must not contain the active secret or duplicates");
+      } else {
+        seen.add(previousSecret);
+      }
+    }
   }
 
   private static void validateTtls(FileRouteProperties properties, List<String> errors) {
