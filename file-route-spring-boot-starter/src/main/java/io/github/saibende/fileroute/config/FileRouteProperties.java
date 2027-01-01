@@ -37,6 +37,9 @@ public class FileRouteProperties {
   /** Lifetime of a completion token after presign. */
   private Duration completionTokenTtl = Duration.ofHours(1);
 
+  /** Default lifetime of signed download URLs issued by FileRouteStorage. */
+  private Duration downloadUrlTtl = Duration.ofMinutes(15);
+
   /** CORS settings for the starter's HTTP endpoints, separate from bucket CORS. */
   private Cors cors = new Cors();
 
@@ -114,6 +117,15 @@ public class FileRouteProperties {
 
   public void setCompletionTokenTtl(Duration completionTokenTtl) {
     this.completionTokenTtl = completionTokenTtl;
+  }
+
+  /** Returns the default lifetime of signed download URLs. */
+  public Duration getDownloadUrlTtl() {
+    return downloadUrlTtl;
+  }
+
+  public void setDownloadUrlTtl(Duration downloadUrlTtl) {
+    this.downloadUrlTtl = downloadUrlTtl;
   }
 
   /** Returns CORS settings for the starter's own endpoints. */

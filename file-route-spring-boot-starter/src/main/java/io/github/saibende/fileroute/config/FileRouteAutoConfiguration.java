@@ -1,5 +1,6 @@
 package io.github.saibende.fileroute.config;
 
+import io.github.saibende.fileroute.FileRouteStorage;
 import io.github.saibende.fileroute.internal.registry.FileRouteRegistry;
 import io.github.saibende.fileroute.internal.storage.LocalStorageProvider;
 import io.github.saibende.fileroute.internal.storage.S3StorageProvider;
@@ -54,9 +55,11 @@ public class FileRouteAutoConfiguration {
         properties.getProvider(),
         properties.getBasePath());
     log.info(
-        "FileRoute settings [uploadUrlTtl={}, completionTokenTtl={}, maxFileSize={}, corsOrigins={}]",
+        "FileRoute settings [uploadUrlTtl={}, completionTokenTtl={}, downloadUrlTtl={}, maxFileSize={},"
+            + " corsOrigins={}]",
         properties.getUploadUrlTtl(),
         properties.getCompletionTokenTtl(),
+        properties.getDownloadUrlTtl(),
         properties.getLimits().getMaxFileSize(),
         properties.getCors() == null || properties.getCors().getAllowedOrigins() == null
             ? 0
@@ -85,6 +88,13 @@ public class FileRouteAutoConfiguration {
   @ConditionalOnMissingBean(UploadTokenService.class)
   UploadTokenService uploadTokenService(FileRouteProperties properties) {
     return new JwtUploadTokenService(properties);
+  }
+
+  @Bean
+  @ConditionalOnMissingBean(FileRouteStorage.class)
+  FileRouteStorage fileRouteStorage(
+      StorageProvider storageProvider, FileRouteProperties properties) {
+    return new FileRouteStorage(storageProvider, properties.getDownloadUrlTtl());
   }
 
   @Bean

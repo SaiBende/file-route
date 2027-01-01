@@ -4,6 +4,7 @@ import io.github.saibende.fileroute.StorageException;
 import io.github.saibende.fileroute.config.FileRouteProperties;
 import io.github.saibende.fileroute.internal.FileRouteConfigurationException;
 import io.github.saibende.fileroute.spi.PresignRequest;
+import io.github.saibende.fileroute.spi.PresignedDownload;
 import io.github.saibende.fileroute.spi.PresignedUpload;
 import io.github.saibende.fileroute.spi.StorageObject;
 import io.github.saibende.fileroute.spi.StorageProvider;
@@ -19,11 +20,14 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +35,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -61,6 +67,11 @@ public final class LocalStorageProvider implements StorageProvider {
   private static final Pattern PATH_SEGMENT_PATTERN =
       Pattern.compile("[A-Za-z0-9][A-Za-z0-9._~-]*");
   private static final int BUFFER_SIZE = 8192;
+  private static final int MIN_SECRET_BYTES = 32;
+  private static final Duration MAX_DOWNLOAD_TTL = Duration.ofDays(7);
+  private static final String DOWNLOAD_PATH = "/local/download/";
+  private static final String DOWNLOAD_KEY_CONTEXT = "fileroute-local-download-key-v1";
+  private static final String DOWNLOAD_SIGNATURE_CONTEXT = "fileroute-local-download-v1";
 
   private final Path root;
   private final Path metadataRoot;
@@ -68,6 +79,7 @@ public final class LocalStorageProvider implements StorageProvider {
   private final String basePath;
   private final String publicBaseUrl;
   private final Duration uploadUrlTtl;
+  private final byte[] downloadKey;
   private final Clock clock;
   private final ObjectMapper objectMapper;
 
@@ -95,6 +107,7 @@ public final class LocalStorageProvider implements StorageProvider {
 
     this.basePath = normalizeBasePath(properties.getBasePath());
     this.publicBaseUrl = normalizePublicBaseUrl(local.getPublicBaseUrl());
+    this.downloadKey = resolveDownloadKey(properties);
 
     Duration ttl = properties.getUploadUrlTtl();
     if (ttl == null || ttl.isZero() || ttl.isNegative()) {
@@ -148,6 +161,104 @@ public final class LocalStorageProvider implements StorageProvider {
     headers.put(HttpHeaders.CONTENT_TYPE, request.contentType());
     headers.put(HttpHeaders.AUTHORIZATION, "Bearer " + request.completionToken());
     return new PresignedUpload(url, "PUT", headers, Instant.now(clock).plus(uploadUrlTtl));
+  }
+
+  @Override
+  public PresignedDownload presignDownload(String key, Duration ttl) {
+    String safeKey = StorageKeys.requireKey(key);
+    validateDownloadTtl(ttl);
+    Instant expiresAt = Instant.ofEpochSecond(clock.instant().plus(ttl).getEpochSecond());
+    long expiresEpochSeconds = expiresAt.getEpochSecond();
+    String signature = signDownload(safeKey, expiresEpochSeconds);
+    String uri =
+        basePath
+            + DOWNLOAD_PATH
+            + UriUtils.encodePath(safeKey, StandardCharsets.UTF_8)
+            + "?expires="
+            + expiresEpochSeconds
+            + "&signature="
+            + signature;
+    return new PresignedDownload(URI.create(uri), expiresAt);
+  }
+
+  String verifyDownload(String key, String expires, String signature) {
+    if (key == null
+        || expires == null
+        || expires.isBlank()
+        || signature == null
+        || signature.isBlank()) {
+      throw new LocalDownloadInvalidException();
+    }
+    long expiresEpochSeconds;
+    try {
+      expiresEpochSeconds = Long.parseLong(expires);
+    } catch (NumberFormatException ex) {
+      throw new LocalDownloadInvalidException();
+    }
+    byte[] providedSignature;
+    try {
+      providedSignature = Base64.getUrlDecoder().decode(signature);
+    } catch (IllegalArgumentException ex) {
+      throw new LocalDownloadInvalidException();
+    }
+    byte[] expectedSignature =
+        hmacSha256(downloadKey, downloadSignaturePayload(key, expiresEpochSeconds));
+    if (!MessageDigest.isEqual(expectedSignature, providedSignature)) {
+      throw new LocalDownloadInvalidException();
+    }
+    if (!Instant.ofEpochSecond(expiresEpochSeconds).isAfter(clock.instant())) {
+      throw new LocalDownloadExpiredException();
+    }
+    try {
+      return StorageKeys.requireKey(key);
+    } catch (IllegalArgumentException ex) {
+      throw new LocalDownloadInvalidException();
+    }
+  }
+
+  private static byte[] resolveDownloadKey(FileRouteProperties properties) {
+    String configured = properties.getSigningSecret();
+    byte[] secret;
+    if (configured == null || configured.isBlank()) {
+      secret = new byte[MIN_SECRET_BYTES];
+      new SecureRandom().nextBytes(secret);
+    } else {
+      secret = configured.getBytes(StandardCharsets.UTF_8);
+      if (secret.length < MIN_SECRET_BYTES) {
+        throw new FileRouteConfigurationException(
+            List.of("fileroute.signing-secret must be at least " + MIN_SECRET_BYTES + " bytes"));
+      }
+    }
+    return hmacSha256(secret, DOWNLOAD_KEY_CONTEXT);
+  }
+
+  private String signDownload(String safeKey, long expiresEpochSeconds) {
+    byte[] signature =
+        hmacSha256(downloadKey, downloadSignaturePayload(safeKey, expiresEpochSeconds));
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(signature);
+  }
+
+  private static String downloadSignaturePayload(String safeKey, long expiresEpochSeconds) {
+    return DOWNLOAD_SIGNATURE_CONTEXT + "\n" + safeKey + "\n" + expiresEpochSeconds;
+  }
+
+  private static void validateDownloadTtl(Duration ttl) {
+    if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+      throw new IllegalArgumentException("ttl must be greater than zero");
+    }
+    if (ttl.compareTo(MAX_DOWNLOAD_TTL) > 0) {
+      throw new IllegalArgumentException("ttl must not exceed 7 days");
+    }
+  }
+
+  private static byte[] hmacSha256(byte[] key, String value) {
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(key, "HmacSHA256"));
+      return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
+    } catch (GeneralSecurityException ex) {
+      throw new IllegalStateException("HmacSHA256 is not available", ex);
+    }
   }
 
   @Override

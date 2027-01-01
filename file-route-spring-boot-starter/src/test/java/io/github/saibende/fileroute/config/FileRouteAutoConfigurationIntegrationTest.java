@@ -13,11 +13,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import io.github.saibende.fileroute.FileRoute;
 import io.github.saibende.fileroute.FileRouteHandler;
+import io.github.saibende.fileroute.FileRouteStorage;
 import io.github.saibende.fileroute.FileRouter;
 import io.github.saibende.fileroute.internal.storage.LocalStorageController;
 import io.github.saibende.fileroute.internal.storage.LocalStorageProvider;
 import io.github.saibende.fileroute.internal.token.JwtUploadTokenService;
 import io.github.saibende.fileroute.internal.web.FileRouteController;
+import io.github.saibende.fileroute.spi.PresignedDownload;
 import io.github.saibende.fileroute.spi.StorageProvider;
 import io.github.saibende.fileroute.spi.UploadTokenService;
 import java.nio.charset.StandardCharsets;
@@ -65,6 +67,7 @@ class FileRouteAutoConfigurationIntegrationTest {
     assertThat(properties.getSigningSecret()).isEqualTo("0123456789abcdef0123456789abcdef");
     assertThat(properties.getUploadUrlTtl()).isEqualTo(Duration.ofMinutes(15));
     assertThat(properties.getCompletionTokenTtl()).isEqualTo(Duration.ofHours(1));
+    assertThat(properties.getDownloadUrlTtl()).isEqualTo(Duration.ofMinutes(15));
     assertThat(properties.getLimits().getMaxFileSize()).isEqualTo(DataSize.ofMegabytes(50));
     assertThat(properties.getCors().getAllowedOrigins()).containsExactly("http://localhost:5173");
     assertThat(properties.getLocal().getRoot())
@@ -75,6 +78,7 @@ class FileRouteAutoConfigurationIntegrationTest {
         .isInstanceOf(LocalStorageProvider.class);
     assertThat(applicationContext.getBean(UploadTokenService.class))
         .isInstanceOf(JwtUploadTokenService.class);
+    assertThat(applicationContext.getBean(FileRouteStorage.class)).isNotNull();
     assertThat(applicationContext.getBean(FileRouteController.class)).isNotNull();
     assertThat(applicationContext.getBean(LocalStorageController.class)).isNotNull();
   }
@@ -159,6 +163,18 @@ class FileRouteAutoConfigurationIntegrationTest {
         .andExpect(content().contentType(MediaType.IMAGE_PNG))
         .andExpect(content().bytes(bytes))
         .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+
+    PresignedDownload download =
+        applicationContext
+            .getBean(FileRouteStorage.class)
+            .presignDownload(key, Duration.ofMinutes(5));
+    assertThat(download.url().getPath()).isEqualTo("/api/uploads/local/download/" + key);
+    mockMvc
+        .perform(get(download.url().toString()))
+        .andExpect(status().isOk())
+        .andExpect(content().contentType(MediaType.IMAGE_PNG))
+        .andExpect(content().bytes(bytes))
+        .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "private, max-age=0"));
   }
 
   @Test

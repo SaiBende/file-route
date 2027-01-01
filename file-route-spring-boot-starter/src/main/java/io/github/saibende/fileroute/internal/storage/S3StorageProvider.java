@@ -4,6 +4,7 @@ import io.github.saibende.fileroute.StorageException;
 import io.github.saibende.fileroute.config.FileRouteProperties;
 import io.github.saibende.fileroute.internal.FileRouteConfigurationException;
 import io.github.saibende.fileroute.spi.PresignRequest;
+import io.github.saibende.fileroute.spi.PresignedDownload;
 import io.github.saibende.fileroute.spi.PresignedUpload;
 import io.github.saibende.fileroute.spi.StorageObject;
 import io.github.saibende.fileroute.spi.StorageProvider;
@@ -49,6 +50,8 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
@@ -72,6 +75,7 @@ public final class S3StorageProvider implements StorageProvider {
   private static final DateTimeFormatter DATE_STAMP =
       DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
   private static final String ALGORITHM = "AWS4-HMAC-SHA256";
+  private static final Duration MAX_DOWNLOAD_TTL = Duration.ofDays(7);
 
   private final S3Client s3Client;
   private final S3Presigner s3Presigner;
@@ -384,6 +388,36 @@ public final class S3StorageProvider implements StorageProvider {
       return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
     } catch (Exception ex) {
       throw new IllegalStateException("HmacSHA256 is not available", ex);
+    }
+  }
+
+  @Override
+  public PresignedDownload presignDownload(String key, Duration ttl) {
+    String safeKey = StorageKeys.requireKey(key);
+    if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+      throw new IllegalArgumentException("ttl must be greater than zero");
+    }
+    if (ttl.compareTo(MAX_DOWNLOAD_TTL) > 0) {
+      throw new IllegalArgumentException("ttl must not exceed 7 days");
+    }
+    try {
+      GetObjectRequest getObjectRequest =
+          GetObjectRequest.builder().bucket(bucket).key(objectKey(safeKey)).build();
+      GetObjectPresignRequest presignRequest =
+          GetObjectPresignRequest.builder()
+              .signatureDuration(ttl)
+              .getObjectRequest(getObjectRequest)
+              .build();
+      PresignedGetObjectRequest presigned = s3Presigner.presignGetObject(presignRequest);
+      if (presigned == null || presigned.url() == null) {
+        throw new StorageException("The download target could not be created");
+      }
+      return new PresignedDownload(
+          URI.create(presigned.url().toString()), clock.instant().plus(ttl));
+    } catch (StorageException ex) {
+      throw ex;
+    } catch (RuntimeException ex) {
+      throw new StorageException("The download target could not be created", ex);
     }
   }
 

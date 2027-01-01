@@ -12,6 +12,7 @@ import io.github.saibende.fileroute.StorageException;
 import io.github.saibende.fileroute.config.FileRouteProperties;
 import io.github.saibende.fileroute.internal.FileRouteConfigurationException;
 import io.github.saibende.fileroute.spi.PresignRequest;
+import io.github.saibende.fileroute.spi.PresignedDownload;
 import io.github.saibende.fileroute.spi.PresignedUpload;
 import io.github.saibende.fileroute.spi.StorageObject;
 import java.io.ByteArrayInputStream;
@@ -193,6 +194,69 @@ class LocalStorageProviderTest {
         createDirectoryLink(link, outside), "Directory links are not supported on this platform");
 
     assertThrows(StorageException.class, () -> provider.stat("linked/secret.txt"));
+  }
+
+  @Test
+  void presignsAndVerifiesLocalDownloadLinksWithEphemeralKey() {
+    String key = "user-avatar/2026/12/download.png";
+    Duration ttl = Duration.ofMinutes(5);
+
+    PresignedDownload download = provider.presignDownload(key, ttl);
+
+    assertEquals(NOW.plus(ttl), download.expiresAt());
+    assertEquals("/api/uploads/local/download/" + key, download.url().getPath());
+    String query = download.url().getRawQuery();
+    String expires = String.valueOf(NOW.plus(ttl).getEpochSecond());
+    assertTrue(query.startsWith("expires=" + expires + "&signature="));
+    String signature = query.substring(query.indexOf("&signature=") + "&signature=".length());
+    assertEquals(key, provider.verifyDownload(key, expires, signature));
+    assertFalse(download.toString().contains(signature));
+    assertFalse(download.toString().contains(key));
+
+    assertThrows(
+        LocalDownloadInvalidException.class,
+        () -> provider.verifyDownload(key + "x", expires, signature));
+    assertThrows(
+        LocalDownloadInvalidException.class,
+        () -> provider.verifyDownload(key, expires, signature + "x"));
+    assertThrows(
+        LocalDownloadInvalidException.class,
+        () -> provider.verifyDownload(key, "not-a-number", signature));
+    assertThrows(
+        LocalDownloadInvalidException.class, () -> provider.verifyDownload(key, null, signature));
+    assertThrows(
+        LocalDownloadInvalidException.class,
+        () -> provider.verifyDownload("../outside.png", expires, signature));
+
+    assertThrows(
+        IllegalArgumentException.class, () -> provider.presignDownload(key, Duration.ZERO));
+    assertThrows(
+        IllegalArgumentException.class, () -> provider.presignDownload(key, Duration.ofDays(8)));
+    assertThrows(
+        IllegalArgumentException.class, () -> provider.presignDownload("../outside.png", ttl));
+  }
+
+  @Test
+  void rejectsExpiredLocalDownloadLinksAndSupportsConfiguredSigningSecret() {
+    properties.setSigningSecret("0123456789abcdef0123456789abcdef");
+    LocalStorageProvider signingProvider = new LocalStorageProvider(properties, CLOCK);
+    String key = "user-avatar/2026/12/expiring.png";
+    Duration ttl = Duration.ofMinutes(5);
+
+    PresignedDownload download = signingProvider.presignDownload(key, ttl);
+    String query = download.url().getRawQuery();
+    String expires = String.valueOf(NOW.plus(ttl).getEpochSecond());
+    String signature = query.substring(query.indexOf("&signature=") + "&signature=".length());
+
+    LocalStorageProvider expiredProvider =
+        new LocalStorageProvider(properties, Clock.fixed(NOW.plus(ttl), ZoneOffset.UTC));
+    assertThrows(
+        LocalDownloadExpiredException.class,
+        () -> expiredProvider.verifyDownload(key, expires, signature));
+
+    properties.setSigningSecret("too-short");
+    assertThrows(
+        FileRouteConfigurationException.class, () -> new LocalStorageProvider(properties, CLOCK));
   }
 
   @Test

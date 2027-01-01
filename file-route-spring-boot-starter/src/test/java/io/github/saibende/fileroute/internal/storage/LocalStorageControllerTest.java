@@ -6,12 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.saibende.fileroute.UploadTokenInvalidException;
 import io.github.saibende.fileroute.config.FileRouteProperties;
 import io.github.saibende.fileroute.internal.token.JwtUploadTokenService;
+import io.github.saibende.fileroute.spi.PresignedDownload;
 import io.github.saibende.fileroute.spi.StorageObject;
 import io.github.saibende.fileroute.spi.UploadTokenClaims;
 import io.github.saibende.fileroute.spi.UploadTokenService;
@@ -45,13 +47,14 @@ class LocalStorageControllerTest {
 
   @TempDir Path tempDir;
 
+  private FileRouteProperties properties;
   private LocalStorageProvider provider;
   private UploadTokenService tokenService;
   private LocalStorageController controller;
 
   @BeforeEach
   void setUp() {
-    FileRouteProperties properties = new FileRouteProperties();
+    properties = new FileRouteProperties();
     properties.setBasePath("/api/uploads");
     properties.setSigningSecret(SECRET);
     properties.setUploadUrlTtl(Duration.ofMinutes(15));
@@ -230,6 +233,80 @@ class LocalStorageControllerTest {
         .andExpect(status().isOk())
         .andExpect(content().contentType(MediaType.IMAGE_PNG))
         .andExpect(content().bytes(bytes));
+  }
+
+  @Test
+  void servesSignedDownloadThroughMvcEvenWhenPublicServingIsDisabled() throws Exception {
+    byte[] bytes = "hello".getBytes(StandardCharsets.UTF_8);
+    String token = token(bytes.length, "image/png");
+    controller.upload(
+        ROUTE, UPLOAD_ID, "Bearer " + token, "image/png", request(bytes, "image/png"));
+    PresignedDownload download = provider.presignDownload(KEY, Duration.ofMinutes(5));
+
+    mockMvc()
+        .perform(get(download.url().toString()))
+        .andExpect(status().isOk())
+        .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+        .andExpect(content().contentType(MediaType.IMAGE_PNG))
+        .andExpect(content().bytes(bytes));
+
+    LocalStorageController privateOnly = new LocalStorageController(provider, tokenService, false);
+    MockMvc privateMvc =
+        MockMvcBuilders.standaloneSetup(privateOnly)
+            .addPlaceholderValue("fileroute.base-path", "/api/uploads")
+            .build();
+
+    privateMvc.perform(get("/api/uploads/files/" + KEY)).andExpect(status().isNotFound());
+    privateMvc
+        .perform(get(download.url().toString()))
+        .andExpect(status().isOk())
+        .andExpect(content().bytes(bytes));
+  }
+
+  @Test
+  void rejectsTamperedExpiredAndMissingLocalDownloadLinks() throws Exception {
+    byte[] bytes = "hello".getBytes(StandardCharsets.UTF_8);
+    String token = token(bytes.length, "image/png");
+    controller.upload(
+        ROUTE, UPLOAD_ID, "Bearer " + token, "image/png", request(bytes, "image/png"));
+    PresignedDownload download = provider.presignDownload(KEY, Duration.ofMinutes(5));
+    String url = download.url().toString();
+
+    mockMvc()
+        .perform(get(url.replace("&signature=", "&signature=0")))
+        .andExpect(status().isForbidden())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("DOWNLOAD_LINK_INVALID"));
+
+    mockMvc()
+        .perform(get("/api/uploads/local/download/" + KEY))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("DOWNLOAD_LINK_INVALID"));
+
+    mockMvc()
+        .perform(get("/api/uploads/local/download/" + KEY + "?expires=1&signature=bad"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("DOWNLOAD_LINK_INVALID"));
+
+    LocalStorageProvider expiredProvider =
+        new LocalStorageProvider(
+            properties, Clock.fixed(NOW.plus(Duration.ofMinutes(5)), ZoneOffset.UTC));
+    LocalStorageController expiredController =
+        new LocalStorageController(expiredProvider, tokenService, true);
+    MockMvc expiredMvc =
+        MockMvcBuilders.standaloneSetup(expiredController)
+            .addPlaceholderValue("fileroute.base-path", "/api/uploads")
+            .build();
+
+    expiredMvc
+        .perform(get(url))
+        .andExpect(status().isGone())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("DOWNLOAD_LINK_EXPIRED"));
+
+    PresignedDownload missing =
+        provider.presignDownload("user-avatar/2026/12/missing.png", Duration.ofMinutes(5));
+    mockMvc().perform(get(missing.url().toString())).andExpect(status().isNotFound());
   }
 
   @Test

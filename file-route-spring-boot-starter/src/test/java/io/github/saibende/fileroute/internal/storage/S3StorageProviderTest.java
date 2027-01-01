@@ -12,6 +12,7 @@ import io.github.saibende.fileroute.StorageException;
 import io.github.saibende.fileroute.config.FileRouteProperties;
 import io.github.saibende.fileroute.internal.FileRouteConfigurationException;
 import io.github.saibende.fileroute.spi.PresignRequest;
+import io.github.saibende.fileroute.spi.PresignedDownload;
 import io.github.saibende.fileroute.spi.PresignedUpload;
 import io.github.saibende.fileroute.spi.StorageObject;
 import java.net.URI;
@@ -41,6 +42,7 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 class S3StorageProviderTest {
@@ -163,6 +165,71 @@ class S3StorageProviderTest {
         .hasMessage("The upload target could not be created")
         .hasMessageNotContaining("account-secret")
         .hasCauseInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void presignsPrefixedPathStyleDownloadTargetWithExpiry() {
+    FileRouteProperties properties = s3Properties();
+    properties.getS3().setPrefix("tenant/uploads");
+    try (S3Presigner presigner = presigner();
+        S3Client client = mock(S3Client.class)) {
+      S3StorageProvider provider = new S3StorageProvider(client, presigner, properties, CLOCK);
+
+      PresignedDownload download = provider.presignDownload(KEY, Duration.ofMinutes(5));
+
+      assertThat(download.url().toString())
+          .startsWith("http://localhost:9000/uploads/tenant/uploads/" + KEY + "?");
+      assertThat(download.url().getPath()).isEqualTo("/uploads/tenant/uploads/" + KEY);
+      assertThat(download.url().getRawQuery())
+          .contains("X-Amz-Expires=300")
+          .contains("X-Amz-Signature=");
+      assertThat(download.expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(5)));
+      assertThat(download.toString()).doesNotContain("X-Amz-Signature").doesNotContain(KEY);
+    }
+  }
+
+  @Test
+  void validatesDownloadKeyAndTtlBeforeCallingPresigner() {
+    S3Presigner presigner = mock(S3Presigner.class);
+    S3StorageProvider provider =
+        new S3StorageProvider(mock(S3Client.class), presigner, s3Properties(), CLOCK);
+
+    assertThatThrownBy(() -> provider.presignDownload(KEY, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("ttl must be greater than zero");
+    assertThatThrownBy(() -> provider.presignDownload(KEY, Duration.ZERO))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("ttl must be greater than zero");
+    assertThatThrownBy(() -> provider.presignDownload(KEY, Duration.ofDays(8)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("ttl must not exceed 7 days");
+    assertThatThrownBy(() -> provider.presignDownload("../escape.png", Duration.ofMinutes(5)))
+        .isInstanceOf(IllegalArgumentException.class);
+    verifyNoInteractions(presigner);
+  }
+
+  @Test
+  void wrapsDownloadPresignerFailuresAndRejectsNullResponses() {
+    S3Presigner presigner = mock(S3Presigner.class);
+    when(presigner.presignGetObject(any(GetObjectPresignRequest.class)))
+        .thenThrow(new IllegalStateException("Unable to load credentials for account-secret"));
+    S3StorageProvider provider =
+        new S3StorageProvider(mock(S3Client.class), presigner, s3Properties(), CLOCK);
+
+    assertThatThrownBy(() -> provider.presignDownload(KEY, Duration.ofMinutes(5)))
+        .isInstanceOf(StorageException.class)
+        .hasMessage("The download target could not be created")
+        .hasMessageNotContaining("account-secret")
+        .hasCauseInstanceOf(IllegalStateException.class);
+
+    S3Presigner nullPresigner = mock(S3Presigner.class);
+    when(nullPresigner.presignGetObject(any(GetObjectPresignRequest.class))).thenReturn(null);
+    S3StorageProvider nullProvider =
+        new S3StorageProvider(mock(S3Client.class), nullPresigner, s3Properties(), CLOCK);
+
+    assertThatThrownBy(() -> nullProvider.presignDownload(KEY, Duration.ofMinutes(5)))
+        .isInstanceOf(StorageException.class)
+        .hasMessage("The download target could not be created");
   }
 
   @Test
@@ -360,6 +427,8 @@ class S3StorageProviderTest {
       assertThatThrownBy(() -> provider.stat(key)).isInstanceOf(IllegalArgumentException.class);
       assertThatThrownBy(() -> provider.delete(key)).isInstanceOf(IllegalArgumentException.class);
       assertThatThrownBy(() -> provider.presign(request(key, "token")))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> provider.presignDownload(key, Duration.ofMinutes(5)))
           .isInstanceOf(IllegalArgumentException.class);
     }
     verifyNoInteractions(client);

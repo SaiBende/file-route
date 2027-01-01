@@ -14,6 +14,7 @@ import org.springframework.util.unit.DataSize;
 final class FileRoutePropertiesValidator {
 
   static final int MIN_SECRET_BYTES = 32;
+  static final Duration MAX_DOWNLOAD_TTL = Duration.ofDays(7);
 
   private static final String INVALID_BASE_PATH =
       "fileroute.base-path must be a clean absolute path";
@@ -118,6 +119,12 @@ final class FileRoutePropertiesValidator {
     }
     if (!isPositive(properties.getCompletionTokenTtl())) {
       errors.add("fileroute.completion-token-ttl must be greater than zero");
+    }
+    Duration downloadUrlTtl = properties.getDownloadUrlTtl();
+    if (!isPositive(downloadUrlTtl)) {
+      errors.add("fileroute.download-url-ttl must be greater than zero");
+    } else if (downloadUrlTtl.compareTo(MAX_DOWNLOAD_TTL) > 0) {
+      errors.add("fileroute.download-url-ttl must not exceed 7 days");
     }
   }
 

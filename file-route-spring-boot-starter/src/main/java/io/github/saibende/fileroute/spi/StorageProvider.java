@@ -1,6 +1,7 @@
 package io.github.saibende.fileroute.spi;
 
 import io.github.saibende.fileroute.StorageException;
+import java.time.Duration;
 import java.util.Optional;
 
 /**
@@ -49,6 +50,29 @@ public interface StorageProvider {
    * @throws StorageException when the storage backend fails
    */
   void delete(String key);
+
+  /**
+   * Creates a time-limited download target for a stored object.
+   *
+   * <p>The URL grants read access without further authentication until it expires. Callers must
+   * authorize access to the object before requesting a download target. The default implementation
+   * rejects the request because custom providers must opt in to download URL signing.
+   *
+   * @param key storage object key
+   * @param ttl how long the download URL remains valid; must be positive and at most 7 days
+   * @return the download URL and its expiry
+   * @throws IllegalArgumentException when the key is not a safe relative key or the TTL is invalid
+   * @throws StorageException when download URLs are not supported or the target cannot be created
+   */
+  default PresignedDownload presignDownload(String key, Duration ttl) {
+    if (key == null || key.isBlank()) {
+      throw new IllegalArgumentException("key must not be blank");
+    }
+    if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+      throw new IllegalArgumentException("ttl must be greater than zero");
+    }
+    throw new StorageException("Download URLs are not supported by this storage provider");
+  }
 
   /**
    * Reads up to {@code maxBytes} from the start of a stored object for magic-byte inspection.
