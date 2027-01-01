@@ -9,19 +9,34 @@ import io.github.saibende.fileroute.spi.StorageObject;
 import io.github.saibende.fileroute.spi.StorageProvider;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.util.UriUtils;
+import software.amazon.awssdk.auth.credentials.AwsCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.http.SdkHttpRequest;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -52,13 +67,23 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 public final class S3StorageProvider implements StorageProvider {
 
   private static final Logger log = LoggerFactory.getLogger(S3StorageProvider.class);
+  private static final DateTimeFormatter AMZ_DATE =
+      DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
+  private static final DateTimeFormatter DATE_STAMP =
+      DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
+  private static final String ALGORITHM = "AWS4-HMAC-SHA256";
 
   private final S3Client s3Client;
   private final S3Presigner s3Presigner;
+  private final AwsCredentialsProvider credentialsProvider;
   private final String bucket;
+  private final String region;
+  private final String endpoint;
+  private final boolean pathStyleAccess;
   private final String prefix;
   private final String publicBaseUrl;
   private final Duration uploadUrlTtl;
+  private final boolean presignedPost;
   private final Clock clock;
 
   /**
@@ -71,13 +96,40 @@ public final class S3StorageProvider implements StorageProvider {
    */
   public S3StorageProvider(
       S3Client s3Client, S3Presigner s3Presigner, FileRouteProperties properties) {
-    this(s3Client, s3Presigner, properties, Clock.systemUTC());
+    this(s3Client, s3Presigner, DefaultCredentialsProvider.create(), properties, Clock.systemUTC());
+  }
+
+  /**
+   * Creates an S3-compatible provider with credentials used for presigned POST policy signing.
+   *
+   * @param s3Client client used for HEAD verification and deletion
+   * @param s3Presigner presigner used to create direct upload URLs
+   * @param credentialsProvider credentials resolved when creating presigned POST targets
+   * @param properties starter configuration
+   * @throws FileRouteConfigurationException when required S3 settings or TTLs are invalid
+   */
+  public S3StorageProvider(
+      S3Client s3Client,
+      S3Presigner s3Presigner,
+      AwsCredentialsProvider credentialsProvider,
+      FileRouteProperties properties) {
+    this(s3Client, s3Presigner, credentialsProvider, properties, Clock.systemUTC());
   }
 
   S3StorageProvider(
       S3Client s3Client, S3Presigner s3Presigner, FileRouteProperties properties, Clock clock) {
+    this(s3Client, s3Presigner, DefaultCredentialsProvider.create(), properties, clock);
+  }
+
+  S3StorageProvider(
+      S3Client s3Client,
+      S3Presigner s3Presigner,
+      AwsCredentialsProvider credentialsProvider,
+      FileRouteProperties properties,
+      Clock clock) {
     this.s3Client = Objects.requireNonNull(s3Client, "s3Client");
     this.s3Presigner = Objects.requireNonNull(s3Presigner, "s3Presigner");
+    this.credentialsProvider = Objects.requireNonNull(credentialsProvider, "credentialsProvider");
     Objects.requireNonNull(properties, "properties");
     this.clock = Objects.requireNonNull(clock, "clock");
 
@@ -98,7 +150,11 @@ public final class S3StorageProvider implements StorageProvider {
     }
 
     this.bucket = s3.getBucket().trim();
+    this.region = s3.getRegion().trim();
+    this.endpoint = isBlank(s3.getEndpoint()) ? null : trimTrailingSlashes(s3.getEndpoint().trim());
+    this.pathStyleAccess = s3.isPathStyleAccess();
     this.uploadUrlTtl = ttl;
+    this.presignedPost = s3.isPresignedPost();
     this.prefix = normalizePrefix(s3.getPrefix());
     this.publicBaseUrl = normalizePublicBaseUrl(s3.getPublicBaseUrl());
 
@@ -117,6 +173,9 @@ public final class S3StorageProvider implements StorageProvider {
   public PresignedUpload presign(PresignRequest request) {
     Objects.requireNonNull(request, "request");
     String safeKey = StorageKeys.requireKey(request.key());
+    if (presignedPost) {
+      return presignPost(request, safeKey);
+    }
     String objectKey = objectKey(safeKey);
     try {
       PutObjectRequest putObjectRequest =
@@ -146,6 +205,185 @@ public final class S3StorageProvider implements StorageProvider {
       throw ex;
     } catch (RuntimeException ex) {
       throw new StorageException("The upload target could not be created", ex);
+    }
+  }
+
+  private PresignedUpload presignPost(PresignRequest request, String safeKey) {
+    try {
+      Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+      Instant expiresAt = now.plus(uploadUrlTtl).truncatedTo(ChronoUnit.SECONDS);
+      AwsCredentials credentials = credentialsProvider.resolveCredentials();
+      if (credentials == null
+          || isBlank(credentials.accessKeyId())
+          || isBlank(credentials.secretAccessKey())) {
+        throw new StorageException("The upload target could not be created");
+      }
+      String accessKeyId = credentials.accessKeyId();
+      String secretAccessKey = credentials.secretAccessKey();
+      String sessionToken =
+          credentials instanceof AwsSessionCredentials session && !isBlank(session.sessionToken())
+              ? session.sessionToken()
+              : null;
+
+      String amzDate = AMZ_DATE.format(now);
+      String dateStamp = DATE_STAMP.format(now);
+      String scope = dateStamp + "/" + region + "/s3/aws4_request";
+      String credential = accessKeyId + "/" + scope;
+      String objectKey = objectKey(safeKey);
+
+      Map<String, String> fields = new LinkedHashMap<>();
+      fields.put("key", objectKey);
+      fields.put("Content-Type", request.contentType());
+      fields.put("x-amz-algorithm", ALGORITHM);
+      fields.put("x-amz-credential", credential);
+      fields.put("x-amz-date", amzDate);
+      if (sessionToken != null) {
+        fields.put("x-amz-security-token", sessionToken);
+      }
+      String policy =
+          buildPostPolicy(
+              objectKey,
+              request.contentType(),
+              request.size(),
+              expiresAt,
+              credential,
+              amzDate,
+              sessionToken);
+      fields.put("policy", policy);
+      fields.put(
+          "x-amz-signature",
+          signPostPolicy(policy, secretAccessKey, dateStamp, region, scope, amzDate));
+      return new PresignedUpload(postEndpoint(), "POST", Map.of(), expiresAt, fields);
+    } catch (StorageException ex) {
+      throw ex;
+    } catch (RuntimeException ex) {
+      throw new StorageException("The upload target could not be created", ex);
+    }
+  }
+
+  private String buildPostPolicy(
+      String objectKey,
+      String contentType,
+      long size,
+      Instant expiresAt,
+      String credential,
+      String amzDate,
+      String sessionToken) {
+    List<String> conditions = new ArrayList<>();
+    conditions.add("{\"bucket\":" + jsonString(bucket) + "}");
+    conditions.add("{\"key\":" + jsonString(objectKey) + "}");
+    conditions.add("{\"Content-Type\":" + jsonString(contentType) + "}");
+    // Completion verifies the exact declared size, so enforce the same bounds at the bucket.
+    conditions.add("[\"content-length-range\"," + size + "," + size + "]");
+    conditions.add("{\"x-amz-algorithm\":" + jsonString(ALGORITHM) + "}");
+    conditions.add("{\"x-amz-credential\":" + jsonString(credential) + "}");
+    conditions.add("{\"x-amz-date\":" + jsonString(amzDate) + "}");
+    if (sessionToken != null) {
+      conditions.add("{\"x-amz-security-token\":" + jsonString(sessionToken) + "}");
+    }
+    String policy =
+        "{\"expiration\":"
+            + jsonString(DateTimeFormatter.ISO_INSTANT.format(expiresAt))
+            + ",\"conditions\":["
+            + String.join(",", conditions)
+            + "]}";
+    return Base64.getEncoder().encodeToString(policy.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String signPostPolicy(
+      String policy,
+      String secretAccessKey,
+      String dateStamp,
+      String region,
+      String scope,
+      String amzDate) {
+    String stringToSign =
+        ALGORITHM + "\n" + amzDate + "\n" + scope + "\n" + HexFormat.of().formatHex(sha256(policy));
+    byte[] dateKey =
+        hmacSha256(("AWS4" + secretAccessKey).getBytes(StandardCharsets.UTF_8), dateStamp);
+    byte[] regionKey = hmacSha256(dateKey, region);
+    byte[] serviceKey = hmacSha256(regionKey, "s3");
+    byte[] signingKey = hmacSha256(serviceKey, "aws4_request");
+    return HexFormat.of().formatHex(hmacSha256(signingKey, stringToSign));
+  }
+
+  private URI postEndpoint() {
+    if (endpoint != null) {
+      URI base = URI.create(endpoint);
+      if (pathStyleAccess) {
+        return URI.create(endpoint + "/" + bucket + "/");
+      }
+      return virtualHostEndpoint(base);
+    }
+    if (pathStyleAccess) {
+      return URI.create("https://s3." + region + ".amazonaws.com/" + bucket + "/");
+    }
+    return URI.create("https://" + bucket + ".s3." + region + ".amazonaws.com/");
+  }
+
+  private URI virtualHostEndpoint(URI base) {
+    String host = bucket + "." + base.getHost();
+    StringBuilder url = new StringBuilder();
+    url.append(base.getScheme()).append("://").append(host);
+    if (base.getPort() != -1) {
+      url.append(':').append(base.getPort());
+    }
+    String path = base.getRawPath();
+    if (path != null && !path.isEmpty() && !"/".equals(path)) {
+      url.append(trimTrailingSlashes(path));
+    }
+    url.append('/');
+    return URI.create(url.toString());
+  }
+
+  private static String trimTrailingSlashes(String value) {
+    String result = value;
+    while (result.endsWith("/")) {
+      result = result.substring(0, result.length() - 1);
+    }
+    return result;
+  }
+
+  private static String jsonString(String value) {
+    StringBuilder escaped = new StringBuilder(value.length() + 2);
+    escaped.append('"');
+    for (int index = 0; index < value.length(); index++) {
+      char character = value.charAt(index);
+      switch (character) {
+        case '"' -> escaped.append("\\\"");
+        case '\\' -> escaped.append("\\\\");
+        case '\b' -> escaped.append("\\b");
+        case '\f' -> escaped.append("\\f");
+        case '\n' -> escaped.append("\\n");
+        case '\r' -> escaped.append("\\r");
+        case '\t' -> escaped.append("\\t");
+        default -> {
+          if (character < 0x20) {
+            escaped.append(String.format("\\u%04x", (int) character));
+          } else {
+            escaped.append(character);
+          }
+        }
+      }
+    }
+    return escaped.append('"').toString();
+  }
+
+  private static byte[] sha256(String value) {
+    try {
+      return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+    } catch (NoSuchAlgorithmException ex) {
+      throw new IllegalStateException("SHA-256 is not available", ex);
+    }
+  }
+
+  private static byte[] hmacSha256(byte[] key, String value) {
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(key, "HmacSHA256"));
+      return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
+    } catch (Exception ex) {
+      throw new IllegalStateException("HmacSHA256 is not available", ex);
     }
   }
 

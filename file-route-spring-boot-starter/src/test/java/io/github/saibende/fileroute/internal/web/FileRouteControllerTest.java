@@ -171,6 +171,7 @@ class FileRouteControllerTest {
             .andExpect(jsonPath("$.uploads[0].method").value("PUT"))
             .andExpect(jsonPath("$.uploads[0].expiresAt").value("2026-12-11T10:15:00Z"))
             .andExpect(jsonPath("$.uploads[0].token").value("token-1"))
+            .andExpect(jsonPath("$.uploads[0].fields").doesNotExist())
             .andReturn();
 
     Map<String, Object> upload = firstUpload(readJson(result));
@@ -211,6 +212,46 @@ class FileRouteControllerTest {
     assertEquals("image/png", presignRequest.contentType());
     assertEquals("Avatar.PNG", presignRequest.originalFilename());
     assertEquals("token-1", presignRequest.completionToken());
+  }
+
+  @Test
+  void returnsPresignedPostFieldsForPostTargets() throws Exception {
+    storageProvider.presignAsPost(
+        Map.of(
+            "key",
+            "user-avatar/2026/12/upload-id.png",
+            "policy",
+            "base64-policy",
+            "x-amz-signature",
+            "signature-value"));
+
+    MvcResult result =
+        mockMvc
+            .perform(
+                post("/api/uploads/user-avatar/presign")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .principal(() -> "user-1")
+                    .content(
+                        "{\"files\":[{\"name\":\"avatar.png\",\"size\":128,\"type\":\"image/png\"}]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.uploads[0].method").value("POST"))
+            .andExpect(jsonPath("$.uploads[0].headers").isEmpty())
+            .andExpect(
+                jsonPath("$.uploads[0].fields.key").value("user-avatar/2026/12/upload-id.png"))
+            .andExpect(jsonPath("$.uploads[0].fields.policy").value("base64-policy"))
+            .andExpect(jsonPath("$.uploads[0].fields['x-amz-signature']").value("signature-value"))
+            .andReturn();
+
+    Map<String, Object> upload = firstUpload(readJson(result));
+    assertEquals(
+        Map.of(
+            "key",
+            "user-avatar/2026/12/upload-id.png",
+            "policy",
+            "base64-policy",
+            "x-amz-signature",
+            "signature-value"),
+        upload.get("fields"));
   }
 
   @Test
@@ -1077,12 +1118,21 @@ class FileRouteControllerTest {
     private RuntimeException presignFailure;
     private RuntimeException statFailure;
     private RuntimeException deleteFailure;
+    private Map<String, String> postFields;
 
     @Override
     public PresignedUpload presign(PresignRequest request) {
       presignRequests.add(request);
       if (presignFailure != null) {
         throw presignFailure;
+      }
+      if (postFields != null) {
+        return new PresignedUpload(
+            URI.create("https://storage.test/post/" + request.uploadId()),
+            "POST",
+            Map.of(),
+            NOW.plus(Duration.ofMinutes(15)),
+            postFields);
       }
       Map<String, String> headers = new LinkedHashMap<>();
       headers.put(HttpHeaders.CONTENT_TYPE, request.contentType());
@@ -1092,6 +1142,10 @@ class FileRouteControllerTest {
           "PUT",
           headers,
           NOW.plus(Duration.ofMinutes(15)));
+    }
+
+    void presignAsPost(Map<String, String> fields) {
+      this.postFields = fields;
     }
 
     @Override

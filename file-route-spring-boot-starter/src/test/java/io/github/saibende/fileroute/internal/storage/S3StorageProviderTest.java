@@ -25,6 +25,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.regions.Region;
@@ -71,6 +73,96 @@ class S3StorageProviderTest {
       assertThat(upload.headers()).containsExactlyEntriesOf(Map.of("Content-Type", "image/png"));
       assertThat(upload.expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
     }
+  }
+
+  @Test
+  void presignsPathStylePostTargetWithSignedPolicyAndExactLengthRange() {
+    FileRouteProperties properties = s3Properties();
+    properties.getS3().setPresignedPost(true);
+    AwsCredentialsProvider credentials =
+        StaticCredentialsProvider.create(AwsBasicCredentials.create("test-access", "test-secret"));
+    S3StorageProvider provider =
+        new S3StorageProvider(
+            mock(S3Client.class), mock(S3Presigner.class), credentials, properties, CLOCK);
+
+    PresignedUpload upload = provider.presign(request(KEY, "completion-token"));
+
+    assertThat(upload.url()).isEqualTo(URI.create("http://localhost:9000/uploads/"));
+    assertThat(upload.method()).isEqualTo("POST");
+    assertThat(upload.headers()).isEmpty();
+    assertThat(upload.expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
+    assertThat(upload.fields())
+        .containsEntry("key", "uploads/" + KEY)
+        .containsEntry("Content-Type", "image/png")
+        .containsEntry("x-amz-algorithm", "AWS4-HMAC-SHA256")
+        .containsEntry("x-amz-credential", "test-access/20261219/us-east-1/s3/aws4_request")
+        .containsEntry("x-amz-date", "20261219T090000Z")
+        .containsEntry(
+            "policy",
+            "eyJleHBpcmF0aW9uIjoiMjAyNi0xMi0xOVQwOToxNTowMFoiLCJjb25kaXRpb25zIjpbeyJidWNr"
+                + "ZXQiOiJ1cGxvYWRzIn0seyJrZXkiOiJ1cGxvYWRzL3VzZXItYXZhdGFyLzIwMjYvMTIvdXBsb2Fk"
+                + "LTEucG5nIn0seyJDb250ZW50LVR5cGUiOiJpbWFnZS9wbmcifSxbImNvbnRlbnQtbGVuZ3RoLXJh"
+                + "bmdlIiwxMSwxMV0seyJ4LWFtei1hbGdvcml0aG0iOiJBV1M0LUhNQUMtU0hBMjU2In0seyJ4LWFt"
+                + "ei1jcmVkZW50aWFsIjoidGVzdC1hY2Nlc3MvMjAyNjEyMTkvdXMtZWFzdC0xL3MzL2F3czRfcmVx"
+                + "dWVzdCJ9LHsieC1hbXotZGF0ZSI6IjIwMjYxMjE5VDA5MDAwMFoifV19")
+        .containsEntry(
+            "x-amz-signature", "930e182e85050d66fa43a39c972ee91d9648c014dcfacd4b22d6bc1d25c98d8b")
+        .doesNotContainKeys("x-amz-security-token");
+    assertThat(upload.toString())
+        .doesNotContain(upload.fields().get("policy"))
+        .doesNotContain(upload.fields().get("x-amz-signature"))
+        .doesNotContain("completion-token");
+  }
+
+  @Test
+  void presignsVirtualHostedPostTargetWithSessionCredentials() {
+    FileRouteProperties properties = s3Properties();
+    properties.getS3().setPresignedPost(true);
+    properties.getS3().setEndpoint(null);
+    properties.getS3().setPathStyleAccess(false);
+    properties.getS3().setPrefix("");
+    properties.getS3().setRegion("ap-south-1");
+    AwsCredentialsProvider credentials =
+        StaticCredentialsProvider.create(
+            AwsSessionCredentials.create("test-access", "test-secret", "session-token"));
+    S3StorageProvider provider =
+        new S3StorageProvider(
+            mock(S3Client.class), mock(S3Presigner.class), credentials, properties, CLOCK);
+
+    PresignedUpload upload = provider.presign(request(KEY, "completion-token"));
+
+    assertThat(upload.url()).isEqualTo(URI.create("https://uploads.s3.ap-south-1.amazonaws.com/"));
+    assertThat(upload.fields())
+        .containsEntry("key", KEY)
+        .containsEntry("x-amz-credential", "test-access/20261219/ap-south-1/s3/aws4_request")
+        .containsEntry("x-amz-security-token", "session-token");
+    String policy =
+        new String(
+            java.util.Base64.getDecoder().decode(upload.fields().get("policy")),
+            java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(policy)
+        .contains("{\"bucket\":\"uploads\"}")
+        .contains("{\"x-amz-security-token\":\"session-token\"}")
+        .contains("[\"content-length-range\",11,11]");
+  }
+
+  @Test
+  void wrapsPostCredentialFailuresWithoutLeakingCauseDetails() {
+    FileRouteProperties properties = s3Properties();
+    properties.getS3().setPresignedPost(true);
+    AwsCredentialsProvider credentials =
+        () -> {
+          throw new IllegalStateException("Unable to load credentials for account-secret");
+        };
+    S3StorageProvider provider =
+        new S3StorageProvider(
+            mock(S3Client.class), mock(S3Presigner.class), credentials, properties, CLOCK);
+
+    assertThatThrownBy(() -> provider.presign(request(KEY, "completion-token")))
+        .isInstanceOf(StorageException.class)
+        .hasMessage("The upload target could not be created")
+        .hasMessageNotContaining("account-secret")
+        .hasCauseInstanceOf(IllegalStateException.class);
   }
 
   @Test

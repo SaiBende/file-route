@@ -238,6 +238,12 @@ public class FileRouteProperties {
     /** Optional public or CDN base URL used when resolving stored object URLs. */
     private String publicBaseUrl;
 
+    /**
+     * Whether upload targets use S3 presigned {@code POST} forms with a {@code
+     * content-length-range} policy instead of presigned {@code PUT} URLs.
+     */
+    private boolean presignedPost;
+
     /** Returns the bucket name. */
     public String getBucket() {
       return bucket;
@@ -290,6 +296,15 @@ public class FileRouteProperties {
 
     public void setPublicBaseUrl(String publicBaseUrl) {
       this.publicBaseUrl = publicBaseUrl;
+    }
+
+    /** Returns whether presigned POST upload targets are enabled. */
+    public boolean isPresignedPost() {
+      return presignedPost;
+    }
+
+    public void setPresignedPost(boolean presignedPost) {
+      this.presignedPost = presignedPost;
     }
   }
 

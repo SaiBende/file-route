@@ -22,6 +22,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
@@ -101,8 +102,11 @@ public class FileRouteAutoConfiguration {
   @ConditionalOnMissingBean(StorageProvider.class)
   @ConditionalOnProperty(prefix = "fileroute", name = "provider", havingValue = "s3")
   S3StorageProvider s3StorageProvider(
-      S3Client s3Client, S3Presigner s3Presigner, FileRouteProperties properties) {
-    return new S3StorageProvider(s3Client, s3Presigner, properties);
+      S3Client s3Client,
+      S3Presigner s3Presigner,
+      AwsCredentialsProvider credentialsProvider,
+      FileRouteProperties properties) {
+    return new S3StorageProvider(s3Client, s3Presigner, credentialsProvider, properties);
   }
 
   @Bean

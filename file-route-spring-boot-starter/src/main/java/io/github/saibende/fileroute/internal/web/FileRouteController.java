@@ -266,13 +266,16 @@ public final class FileRouteController {
 
     Map<String, String> headers =
         Collections.unmodifiableMap(new LinkedHashMap<>(presigned.headers()));
+    Map<String, String> fields =
+        Collections.unmodifiableMap(new LinkedHashMap<>(presigned.fields()));
     return new UploadResponses.PresignedUpload(
         uploadId,
         presigned.url().toString(),
         presigned.method(),
         headers,
         presigned.expiresAt().toString(),
-        token);
+        token,
+        fields);
   }
 
   private UploadResponses.Complete completeUpload(

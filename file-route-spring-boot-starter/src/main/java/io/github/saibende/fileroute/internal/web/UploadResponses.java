@@ -48,6 +48,7 @@ final class UploadResponses {
    * @param headers headers that must be sent exactly
    * @param expiresAt ISO-8601 UTC expiry timestamp
    * @param token completion token
+   * @param fields form fields for a {@code POST} upload target; omitted for {@code PUT} targets
    */
   record PresignedUpload(
       String uploadId,
@@ -55,7 +56,8 @@ final class UploadResponses {
       String method,
       Map<String, String> headers,
       String expiresAt,
-      String token) {}
+      String token,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, String> fields) {}
 
   /**
    * Completion response.

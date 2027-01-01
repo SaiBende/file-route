@@ -31,6 +31,9 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.regions.Region;
@@ -73,6 +76,7 @@ class FileRouteS3AutoConfigurationTest {
               assertThat(context).hasSingleBean(S3StorageProvider.class);
               assertThat(context).hasSingleBean(S3Client.class);
               assertThat(context).hasSingleBean(S3Presigner.class);
+              assertThat(context).hasSingleBean(AwsCredentialsProvider.class);
               assertThat(context).hasSingleBean(FileRouteController.class);
               assertThat(context).doesNotHaveBean(LocalStorageProvider.class);
               assertThat(context).doesNotHaveBean(LocalStorageController.class);
@@ -119,6 +123,44 @@ class FileRouteS3AutoConfigurationTest {
               assertThat(upload.expiresAt())
                   .isBetween(
                       before.plus(Duration.ofMinutes(14)), after.plus(Duration.ofMinutes(16)));
+            });
+  }
+
+  @Test
+  void wiresPresignedPostTargetsUsingConfiguredCredentialsProvider() {
+    s3Runner()
+        .withPropertyValues("fileroute.s3.presigned-post=true")
+        .withUserConfiguration(StaticCredentialsConfiguration.class)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).hasSingleBean(AwsCredentialsProvider.class);
+              StorageProvider provider = context.getBean(StorageProvider.class);
+
+              PresignedUpload upload =
+                  provider.presign(
+                      new PresignRequest(
+                          "user-avatar",
+                          "upload-1",
+                          "user-avatar/2026/12/upload-1.png",
+                          11L,
+                          "image/png",
+                          "avatar.png",
+                          "completion-token"));
+
+              assertThat(upload.url()).isEqualTo(URI.create("http://localhost:9000/uploads/"));
+              assertThat(upload.method()).isEqualTo("POST");
+              assertThat(upload.headers()).isEmpty();
+              assertThat(upload.fields())
+                  .containsEntry("key", PREFIX + "user-avatar/2026/12/upload-1.png")
+                  .containsEntry("Content-Type", "image/png")
+                  .containsEntry("x-amz-algorithm", "AWS4-HMAC-SHA256")
+                  .containsKeys("policy", "x-amz-signature");
+              String amzDate = upload.fields().get("x-amz-date");
+              assertThat(amzDate).matches("\\d{8}T\\d{6}Z");
+              assertThat(upload.fields().get("x-amz-credential"))
+                  .isEqualTo(
+                      "post-test-access/" + amzDate.substring(0, 8) + "/us-east-1/s3/aws4_request");
             });
   }
 
@@ -306,6 +348,16 @@ class FileRouteS3AutoConfigurationTest {
       current = current.getCause();
     }
     return null;
+  }
+
+  @Configuration(proxyBeanMethods = false)
+  static class StaticCredentialsConfiguration {
+
+    @Bean
+    AwsCredentialsProvider testCredentialsProvider() {
+      return StaticCredentialsProvider.create(
+          AwsBasicCredentials.create("post-test-access", "post-test-secret"));
+    }
   }
 
   @Configuration(proxyBeanMethods = false)
