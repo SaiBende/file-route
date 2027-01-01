@@ -2,10 +2,12 @@ package io.github.saibende.fileroute.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.saibende.fileroute.FileRouteStorage;
 import io.github.saibende.fileroute.internal.FileRouteConfigurationException;
 import io.github.saibende.fileroute.internal.registry.FileRouteRegistry;
 import io.github.saibende.fileroute.internal.storage.LocalStorageController;
 import io.github.saibende.fileroute.internal.storage.LocalStorageProvider;
+import io.github.saibende.fileroute.internal.storage.LocalTempFileCleaner;
 import io.github.saibende.fileroute.internal.storage.S3StorageProvider;
 import io.github.saibende.fileroute.internal.token.JwtUploadTokenService;
 import io.github.saibende.fileroute.internal.web.FileRouteController;
@@ -63,8 +65,10 @@ class FileRouteAutoConfigurationTest {
               assertThat(context).hasSingleBean(LocalStorageProvider.class);
               assertThat(context).hasSingleBean(StorageProvider.class);
               assertThat(context).hasSingleBean(UploadTokenService.class);
+              assertThat(context).hasSingleBean(FileRouteStorage.class);
               assertThat(context).hasSingleBean(FileRouteController.class);
               assertThat(context).hasSingleBean(LocalStorageController.class);
+              assertThat(context).doesNotHaveBean(LocalTempFileCleaner.class);
               assertThat(context).doesNotHaveBean(S3Client.class);
               assertThat(context).doesNotHaveBean(S3Presigner.class);
               assertThat(context).doesNotHaveBean(S3StorageProvider.class);
@@ -78,6 +82,8 @@ class FileRouteAutoConfigurationTest {
                   .isInstanceOf(LocalStorageProvider.class);
               assertThat(context.getBean(UploadTokenService.class))
                   .isInstanceOf(JwtUploadTokenService.class);
+              assertThat(context.getBean(FileRouteStorage.class).defaultDownloadTtl())
+                  .isEqualTo(Duration.ofMinutes(15));
             });
   }
 
@@ -89,6 +95,7 @@ class FileRouteAutoConfigurationTest {
             "fileroute.provider=local",
             "fileroute.upload-url-ttl=5m",
             "fileroute.completion-token-ttl=30m",
+            "fileroute.download-url-ttl=7m",
             "fileroute.limits.max-file-size=12MB",
             "fileroute.cors.allowed-origins=http://localhost:5173,https://app.example.com",
             "fileroute.local.serve-files=false",
@@ -100,6 +107,9 @@ class FileRouteAutoConfigurationTest {
               assertThat(properties.getBasePath()).isEqualTo("/files");
               assertThat(properties.getUploadUrlTtl()).isEqualTo(Duration.ofMinutes(5));
               assertThat(properties.getCompletionTokenTtl()).isEqualTo(Duration.ofMinutes(30));
+              assertThat(properties.getDownloadUrlTtl()).isEqualTo(Duration.ofMinutes(7));
+              assertThat(context.getBean(FileRouteStorage.class).defaultDownloadTtl())
+                  .isEqualTo(Duration.ofMinutes(7));
               assertThat(properties.getLimits().getMaxFileSize())
                   .isEqualTo(DataSize.ofMegabytes(12));
               assertThat(properties.getCors().getAllowedOrigins())
@@ -108,6 +118,26 @@ class FileRouteAutoConfigurationTest {
               assertThat(properties.getLocal().getPublicBaseUrl())
                   .isEqualTo("https://files.example.com");
               assertThat(context).hasSingleBean(LocalStorageController.class);
+            });
+  }
+
+  @Test
+  void enablesLocalTempCleanerOnlyWhenConfigured() {
+    contextRunner()
+        .withPropertyValues(
+            "fileroute.cleanup.enabled=true",
+            "fileroute.cleanup.stale-temp-age=2h",
+            "fileroute.cleanup.interval=15m")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).hasSingleBean(LocalTempFileCleaner.class);
+              FileRouteProperties.Cleanup cleanup =
+                  context.getBean(FileRouteProperties.class).getCleanup();
+              assertThat(cleanup.isEnabled()).isTrue();
+              assertThat(cleanup.getStaleTempAge()).isEqualTo(Duration.ofHours(2));
+              assertThat(cleanup.getInterval()).isEqualTo(Duration.ofMinutes(15));
+              assertThat(context.getBean(LocalTempFileCleaner.class).isRunning()).isTrue();
             });
   }
 
@@ -164,6 +194,7 @@ class FileRouteAutoConfigurationTest {
               assertThat(context).hasNotFailed();
               assertThat(context).hasSingleBean(StorageProvider.class);
               assertThat(context).hasSingleBean(UploadTokenService.class);
+              assertThat(context).hasSingleBean(FileRouteStorage.class);
               assertThat(context).hasSingleBean(FileRouteRegistry.class);
               assertThat(context).hasSingleBean(FileRouteController.class);
               assertThat(context).doesNotHaveBean(LocalStorageProvider.class);
@@ -176,6 +207,8 @@ class FileRouteAutoConfigurationTest {
                   .isSameAs(context.getBean("customStorageProvider"));
               assertThat(context.getBean(UploadTokenService.class))
                   .isSameAs(context.getBean("customUploadTokenService"));
+              assertThat(context.getBean(FileRouteStorage.class))
+                  .isSameAs(context.getBean("customFileRouteStorage"));
               assertThat(context.getBean(FileRouteRegistry.class))
                   .isSameAs(context.getBean("customFileRouteRegistry"));
               assertThat(context.getBean(FileRouteController.class))
@@ -220,10 +253,42 @@ class FileRouteAutoConfigurationTest {
             .withPropertyValues(
                 "fileroute.upload-url-ttl=0s",
                 "fileroute.completion-token-ttl=0s",
+                "fileroute.download-url-ttl=0s",
                 "fileroute.limits.max-file-size=0B"),
         "fileroute.upload-url-ttl must be greater than zero",
         "fileroute.completion-token-ttl must be greater than zero",
+        "fileroute.download-url-ttl must be greater than zero",
         "fileroute.limits.max-file-size must be greater than zero");
+  }
+
+  @Test
+  void rejectsDownloadUrlTtlLongerThanSevenDays() {
+    assertConfigurationFailure(
+        contextRunner().withPropertyValues("fileroute.download-url-ttl=8d"),
+        "fileroute.download-url-ttl must not exceed 7 days");
+  }
+
+  @Test
+  void rejectsNonPositiveCleanupDurations() {
+    assertConfigurationFailure(
+        contextRunner()
+            .withPropertyValues(
+                "fileroute.cleanup.stale-temp-age=0s", "fileroute.cleanup.interval=0s"),
+        "fileroute.cleanup.stale-temp-age must be greater than zero",
+        "fileroute.cleanup.interval must be greater than zero");
+  }
+
+  @Test
+  void rejectsCleanupWhenProviderIsNotLocal() {
+    assertConfigurationFailure(
+        contextRunner()
+            .withPropertyValues(
+                "fileroute.provider=s3",
+                "fileroute.signing-secret=" + SECRET,
+                "fileroute.s3.bucket=uploads",
+                "fileroute.s3.region=auto",
+                "fileroute.cleanup.enabled=true"),
+        "fileroute.cleanup.enabled is only supported when fileroute.provider is local");
   }
 
   @Test
@@ -396,6 +461,11 @@ class FileRouteAutoConfigurationTest {
     @Bean
     UploadTokenService customUploadTokenService() {
       return new StubUploadTokenService();
+    }
+
+    @Bean
+    FileRouteStorage customFileRouteStorage(StorageProvider storageProvider) {
+      return new FileRouteStorage(storageProvider, Duration.ofMinutes(7));
     }
 
     @Bean

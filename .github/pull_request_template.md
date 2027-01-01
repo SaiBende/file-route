@@ -19,7 +19,7 @@ Link the issue if one exists: `Closes #` or `Relates to #`
 
 - Does this change endpoints, payloads, error codes, token claims, completion metadata, or `fileroute.*` properties? If yes, describe the impact and link the discussion or documentation update.
 - Does this change secret handling, authentication, CORS, storage access, or token verification?
-- Does this preserve the documented v0.1 limitations and behavior?
+- Does this preserve the frozen v0.1 HTTP contract and document current limitations honestly?
 
 ## Verification
 

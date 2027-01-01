@@ -1,8 +1,8 @@
 # File Route Spring Boot Starter — Design Review & v1 Plan
 
-- **Status:** Historical design review — v0.1 implemented
+- **Status:** Historical design review — v0.1 implemented; 0.2.0 hardening recorded in section 17
 - **Date:** 2026-12-10
-- **Updated:** 2026-12-20
+- **Updated:** 2027-01-01
 - **Project:** `io.github.saibende:file-route-spring-boot-starter`
 - **Goal:** A reusable Spring Boot starter for declarative, direct-to-storage file uploads, with a runnable `sample-app`.
 
@@ -12,17 +12,17 @@
 
 ## 1. Current state of the repository
 
-The v0.1 implementation is complete and verified:
+The v0.1 implementation and the 0.2.0 hardening release are complete and verified:
 
 - `pom.xml` — parent/aggregator POM with project metadata, Spotless formatting checks, Maven Enforcer rules, and the GPG/Central release profile.
-- `file-route-spring-boot-starter/` — route API and registry, JWT completion token service, local and S3-compatible storage providers, presign/complete/config endpoints with RFC 9457 errors, auto-configuration, configuration metadata, and unit, MockMvc, and MinIO Testcontainers tests.
-- `sample-app/` — runnable Spring Boot application with the `user-avatar` route, development auth filter, local and S3 profiles, static browser demo, and MockMvc tests.
+- `file-route-spring-boot-starter/` — route API and registry, JWT completion token service with `kid` rotation, local and S3-compatible storage providers, presign/complete/config endpoints with RFC 9457 errors, opt-in presigned POST, signed download URLs, magic-byte validation, optional local temp cleanup, auto-configuration, configuration metadata, and unit, MockMvc, and MinIO Testcontainers tests.
+- `sample-app/` — runnable Spring Boot application with the `user-avatar` route, development auth filter, local and S3 profiles, static browser demo showing the signed download link and handling POST targets, and MockMvc tests.
 - `frontend/` — repo-only, framework-agnostic TypeScript helper with strict type-checking configuration; not a published npm package.
 - `docs/` — quickstart, configuration, S3/R2/MinIO setup, frontend integration, security, HTTP contract, releasing guide, and ADR.
 - Open-source and release files: `README.md`, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `.github/` CI and issue/PR templates.
 - Local and dry-run verification: full Maven build with Spotless, packaged sample jar smoke test, strict TypeScript type check, and a Central publishing dry run with a throwaway GPG key and local stub confirming the signed bundle and checksums.
 
-The starter has not yet been published to Maven Central.
+`0.1.0` and `0.1.1` were published to Maven Central. The POMs are set to `0.2.0`, the hardening release prepared from the issue #3 feature set; it is pending publication. See section 17.
 
 This document records the design decisions and concerns that shaped the implementation.
 
@@ -61,7 +61,11 @@ The starter can remove controller and presigning boilerplate, but it cannot remo
 - otherwise verify after upload, delete rejected objects, and configure lifecycle cleanup
 - rate-limit presign issuance and document the residual abuse risk
 
+**0.2.0 update:** presigned POST with exact `content-length-range` is implemented as opt-in `fileroute.s3.presigned-post=true` (PUT remains the default), and an opt-in stale-temp cleanup handles abandoned local temporary files. Bucket lifecycle rules remain the S3 abandoned-upload backstop.
+
 **Declared content type is not proof of content.** S3 stores whatever `Content-Type` the client sent. Signing the `Content-Type` header prevents tampering with the header, but it does not prove the bytes are actually that type. A file named `avatar.png` can contain HTML. For v1, state clearly that allowed types are an allow-list, not malware or content inspection. Add an optional inspection SPI later.
+
+**0.2.0 update:** completion now validates leading magic bytes for common MIME types by default (`fileroute.validation.verify-file-signatures`), rejecting mismatches with `422 CONTENT_TYPE_MISMATCH`. This remains a consistency check, not malware scanning, full parsing, or sanitization; deeper inspection SPI/Tika-style scanning is still future work.
 
 **Spring Boot 4.2 is very new.** Targeting it is clean, but it reduces the early audience because many teams remain on Boot 3.x. Choose one of these explicitly:
 
@@ -231,7 +235,7 @@ The completion token is the capability that makes the flow stateless. Bind it to
 - expected size
 - expected content type
 - issuance and expiry timestamps
-- key ID for future secret rotation
+- key ID (`kid`) for secret rotation — implemented in 0.2.0 with derived `kid` headers and `previous-signing-secrets`
 - optional nonce/ID for traceability
 
 Use a short-lived presigned URL (for example 10–15 minutes) but a longer completion-token lifetime (for example 1 hour), because a large upload can outlive the URL. Verify signatures with constant-time comparison.
@@ -272,7 +276,7 @@ Honor user-supplied `S3Client` and `S3Presigner` beans so teams can reuse existi
 - **MinIO:** usually requires path-style access and a compatible region such as `us-east-1`.
 - **HeadObject on a missing key:** may return 403 instead of 404 when list permission is absent. Document the required IAM permissions.
 
-Keep v1 to single PUT, HEAD/stat, and DELETE. Resumable/multipart uploads are a later feature.
+Keep v1 to single PUT, HEAD/stat, and DELETE. 0.2.0 adds opt-in single-request presigned POST and presigned GET download signing; resumable/S3-multipart uploads remain a later feature.
 
 ### 6.3 Local provider
 
@@ -302,10 +306,10 @@ Default to private objects. Return the storage key in completion responses; only
 
 - Allowed content types are an allow-list, not content inspection.
 - Treat SVG and HTML as dangerous if files can be served inline from the same origin.
-- Add an optional `UploadInspector` SPI later for magic-byte or Tika-based checks.
-- Delete rejected objects on size/type mismatch; make deletion configurable.
-- Default to private storage and blocked public access.
-- Document bucket CORS, SSE, lifecycle rules, and least-privilege IAM.
+- 0.2.0 adds built-in magic-byte checks at completion for supported types. A deeper `UploadInspector` SPI for Tika-based or antivirus scanning remains future work.
+- Delete rejected objects on size/type/magic-byte mismatch; deletion remains best-effort.
+- Default to private storage and blocked public access. 0.2.0 adds application-issued signed download URLs (`FileRouteStorage`) for private S3/local objects after application authorization.
+- Document bucket CORS, SSE, lifecycle rules, and least-privilege IAM; `s3:GetObject` is required for HEAD verification, magic-byte prefix reads, and presigned GET downloads.
 - Rate-limit presign issuance; it consumes storage and bandwidth even if uploads fail validation.
 - Never log signing secrets, completion tokens, presigned URLs, or object contents.
 - Validate the signing secret at startup; require a strong secret outside local development.
@@ -442,7 +446,7 @@ Guidelines:
 - Keep configuration properties and auto-configuration in `config`, extension points in `spi`, and implementation types in `internal`.
 - Do not publish internal DTOs as API; they become permanent compatibility obligations.
 - Keep tests under each module’s `src/test`.
-- Keep docs behavior-focused and honest about v0.1 limitations.
+- Keep docs behavior-focused and honest about current limitations.
 
 ---
 
@@ -475,6 +479,7 @@ The repository now includes the open-source foundation:
 
 - `0.1.0` was published to Maven Central.
 - `0.1.1` is published to Maven Central, upgrading Spring Boot to 4.2.1 and Apache Tomcat to 11.0.30 to address reported transitive Tomcat vulnerabilities.
+- `0.2.0` (issue #3) is the prepared hardening release; the POMs are set to `0.2.0` and publication is pending.
 
 See [docs/releasing.md](docs/releasing.md) for the release checklist.
 
@@ -503,7 +508,7 @@ Add tests before broadening scope.
 - MockMvc tests for auth denial and ProblemDetail responses
 - auto-configuration tests for enabled/disabled and missing-bean conditions
 
-LocalStack can be added if presigned POST policy behavior needs S3-specific coverage. MinIO is sufficient for the core S3-compatible path.
+Presigned POST policy signing has unit coverage (path-style/virtual-host targets, session credentials, exact length range, credential failure wrapping) and controller serialization tests. MinIO covers the core S3-compatible PUT path; LocalStack or a live S3 bucket can be added later if AWS-specific POST policy or presigned GET behavior needs end-to-end coverage.
 
 ---
 
@@ -575,11 +580,12 @@ The original open questions were settled in the frozen contract, ADR, and config
 - **Completion model:** synchronous typed callback returning `serverData`; at-least-once semantics with `uploadId` as the idempotency key.
 - **Presign model:** batch presign with per-file complete.
 - **Provider selection:** configurable `local` or `s3` provider; local is for development only and emits a warning.
-- **Rejected uploads:** mismatched or rejected objects are deleted on a best-effort basis.
+- **Rejected uploads:** mismatched or rejected objects are deleted on a best-effort basis, now including magic-byte mismatches.
 - **Route config endpoint:** public by default; route middleware is the presign authorization gate.
 - **Sample app:** includes a full static browser flow in addition to the route endpoints.
+- **0.2.0 hardening decisions:** opt-in S3 presigned POST with exact `content-length-range` (PUT remains default); signed downloads issued server-side via `FileRouteStorage` (S3 presigned GET or local HMAC link, with authorization left to the application); magic-byte validation enabled by default; `kid`-based token rotation with verification-only `previous-signing-secrets`; opt-in local temp sweep plus S3 lifecycle guidance.
 
-See [docs/HTTP_CONTRACT.md](docs/HTTP_CONTRACT.md), [docs/configuration.md](docs/configuration.md), and [ADR-0001](docs/adr/0001-completion-token-and-metadata.md) for the authoritative details.
+See [docs/HTTP_CONTRACT.md](docs/HTTP_CONTRACT.md), [docs/configuration.md](docs/configuration.md), [docs/security.md](docs/security.md), and [ADR-0001](docs/adr/0001-completion-token-and-metadata.md) for the authoritative details.
 
 ---
 
@@ -598,3 +604,20 @@ See [docs/HTTP_CONTRACT.md](docs/HTTP_CONTRACT.md), [docs/configuration.md](docs
 - [x] Add sample route + static demo page.
 - [x] Document S3/R2/MinIO setup, CORS, IAM, and security limitations.
 - [x] Verify Maven Central release with a dry run.
+- [x] Publish `0.1.0` and `0.1.1` to Maven Central.
+- [x] Implement the 0.2.0 hardening feature set (issue #3) and document its behavior.
+
+---
+
+## 17. 0.2.0 hardening status
+
+Implemented on the issue #3 branch:
+
+- **Presigned POST:** `fileroute.s3.presigned-post=true` returns signed `POST` form targets with exact `content-length-range`; `PresignedUpload` carries optional `fields` omitted when empty; `AwsCredentialsProvider` auto-configuration signs policies. Default remains presigned PUT.
+- **Signed downloads:** `FileRouteStorage` public bean issues `PresignedDownload` targets using `fileroute.download-url-ttl` (15 minutes default, 7-day max); S3 uses `presignGetObject`, local uses HMAC-signed `/local/download/{key}` links with constant-time verification, `403 DOWNLOAD_LINK_INVALID` / `410 DOWNLOAD_LINK_EXPIRED`, and safe serving headers independent of `serve-files`.
+- **Magic-byte validation:** `StorageProvider.readPrefix` plus local/S3 ranged reads; `FileSignatures` checks common MIME types at completion with `fileroute.validation.verify-file-signatures` default `true`; mismatches return `422 CONTENT_TYPE_MISMATCH` and trigger best-effort deletion.
+- **Signing-key rotation:** derived `kid` in JWT headers; `fileroute.previous-signing-secrets` verifies old tokens only; validation rejects short, blank, duplicate, or active-equal previous secrets; unknown/missing `kid` is rejected.
+- **Abandoned upload cleanup:** S3 lifecycle guidance in `docs/s3-setup.md`; optional local sweep (`fileroute.cleanup.enabled=false`, `stale-temp-age=24h`, `interval=1h`) that removes only stale managed temp files, skips active uploads, and is rejected for non-local providers.
+- **Docs, sample, frontend, CI:** updated all guides and contract notes, sample callback/signed link and POST handling, TypeScript helper POST/fields/download types, and CI test/type-check steps.
+
+Remaining future work (not in 0.2.0): resumable/S3-multipart uploads, background S3 cleanup, deeper content inspection/antivirus (Tika/`UploadInspector`), asynchronous callbacks/outbox, metrics/Actuator endpoints, WebFlux, Spring Boot 3.5 compatibility, published frontend/React package, end-to-end typed route code generation, and built-in rate limiting/quotas.

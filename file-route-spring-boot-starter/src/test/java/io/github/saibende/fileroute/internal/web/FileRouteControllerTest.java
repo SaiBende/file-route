@@ -75,6 +75,7 @@ class FileRouteControllerTest {
   private static final String SECRET = "0123456789abcdef0123456789abcdef";
 
   private AnnotationConfigApplicationContext context;
+  private FileRouteRegistry registry;
   private TestRouter router;
   private FakeTokenService tokenService;
   private FakeStorageProvider storageProvider;
@@ -91,7 +92,7 @@ class FileRouteControllerTest {
     properties.setSigningSecret(SECRET);
     properties.getLimits().setMaxFileSize(DataSize.ofMegabytes(10));
 
-    FileRouteRegistry registry = new FileRouteRegistry(context, properties);
+    registry = new FileRouteRegistry(context, properties);
     tokenService = new FakeTokenService();
     storageProvider = new FakeStorageProvider();
     FileRouteController controller =
@@ -170,6 +171,7 @@ class FileRouteControllerTest {
             .andExpect(jsonPath("$.uploads[0].method").value("PUT"))
             .andExpect(jsonPath("$.uploads[0].expiresAt").value("2026-12-11T10:15:00Z"))
             .andExpect(jsonPath("$.uploads[0].token").value("token-1"))
+            .andExpect(jsonPath("$.uploads[0].fields").doesNotExist())
             .andReturn();
 
     Map<String, Object> upload = firstUpload(readJson(result));
@@ -210,6 +212,46 @@ class FileRouteControllerTest {
     assertEquals("image/png", presignRequest.contentType());
     assertEquals("Avatar.PNG", presignRequest.originalFilename());
     assertEquals("token-1", presignRequest.completionToken());
+  }
+
+  @Test
+  void returnsPresignedPostFieldsForPostTargets() throws Exception {
+    storageProvider.presignAsPost(
+        Map.of(
+            "key",
+            "user-avatar/2026/12/upload-id.png",
+            "policy",
+            "base64-policy",
+            "x-amz-signature",
+            "signature-value"));
+
+    MvcResult result =
+        mockMvc
+            .perform(
+                post("/api/uploads/user-avatar/presign")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .principal(() -> "user-1")
+                    .content(
+                        "{\"files\":[{\"name\":\"avatar.png\",\"size\":128,\"type\":\"image/png\"}]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.uploads[0].method").value("POST"))
+            .andExpect(jsonPath("$.uploads[0].headers").isEmpty())
+            .andExpect(
+                jsonPath("$.uploads[0].fields.key").value("user-avatar/2026/12/upload-id.png"))
+            .andExpect(jsonPath("$.uploads[0].fields.policy").value("base64-policy"))
+            .andExpect(jsonPath("$.uploads[0].fields['x-amz-signature']").value("signature-value"))
+            .andReturn();
+
+    Map<String, Object> upload = firstUpload(readJson(result));
+    assertEquals(
+        Map.of(
+            "key",
+            "user-avatar/2026/12/upload-id.png",
+            "policy",
+            "base64-policy",
+            "x-amz-signature",
+            "signature-value"),
+        upload.get("fields"));
   }
 
   @Test
@@ -829,6 +871,62 @@ class FileRouteControllerTest {
   }
 
   @Test
+  void rejectsAndDeletesObjectWithMismatchedMagicBytes() throws Exception {
+    UploadFixture fixture = presignAvatar(128);
+    storageProvider.put(fixture.key(), 128, "image/png", "\"etag\"", null);
+    storageProvider.putPrefix(fixture.key(), "<html>not a png</html>".getBytes());
+
+    mockMvc
+        .perform(completeRequest("user-avatar", fixture.token(), fixture.uploadId()))
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("CONTENT_TYPE_MISMATCH"))
+        .andExpect(jsonPath("$.title").value("File type mismatch"))
+        .andExpect(
+            jsonPath("$.detail").value("Uploaded file contents do not match the declared type"))
+        .andExpect(jsonPath("$.route").value("user-avatar"))
+        .andExpect(jsonPath("$.uploadId").value(fixture.uploadId()));
+
+    assertEquals(List.of(fixture.key()), storageProvider.deletedKeys);
+    assertEquals(0, router.completeCalls.get());
+  }
+
+  @Test
+  void acceptsObjectWhoseMagicBytesMatchDeclaredType() throws Exception {
+    UploadFixture fixture = presignAvatar(128);
+    storageProvider.put(fixture.key(), 128, "image/png", "\"etag\"", null);
+    storageProvider.putPrefix(
+        fixture.key(), new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+
+    mockMvc
+        .perform(completeRequest("user-avatar", fixture.token(), fixture.uploadId()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.uploadId").value(fixture.uploadId()));
+
+    assertEquals(1, router.completeCalls.get());
+    assertTrue(storageProvider.deletedKeys.isEmpty());
+  }
+
+  @Test
+  void skipsMagicByteValidationWhenDisabled() throws Exception {
+    mockMvc =
+        MockMvcBuilders.standaloneSetup(
+                new FileRouteController(registry, storageProvider, tokenService, false, CLOCK))
+            .addPlaceholderValue("fileroute.base-path", "/api/uploads")
+            .build();
+    UploadFixture fixture = presignAvatar(128);
+    storageProvider.put(fixture.key(), 128, "image/png", "\"etag\"", null);
+    storageProvider.putPrefix(fixture.key(), "not-a-png".getBytes());
+
+    mockMvc
+        .perform(completeRequest("user-avatar", fixture.token(), fixture.uploadId()))
+        .andExpect(status().isOk());
+
+    assertEquals(1, router.completeCalls.get());
+    assertTrue(storageProvider.deletedKeys.isEmpty());
+  }
+
+  @Test
   void stillReturnsMismatchWhenBestEffortDeleteFails() throws Exception {
     UploadFixture fixture = presignAvatar(128);
     storageProvider.put(fixture.key(), 129, "image/png", "\"etag\"", null);
@@ -1015,16 +1113,26 @@ class FileRouteControllerTest {
 
     private final List<PresignRequest> presignRequests = new ArrayList<>();
     private final Map<String, StorageObject> objects = new LinkedHashMap<>();
+    private final Map<String, byte[]> prefixes = new HashMap<>();
     private final List<String> deletedKeys = new ArrayList<>();
     private RuntimeException presignFailure;
     private RuntimeException statFailure;
     private RuntimeException deleteFailure;
+    private Map<String, String> postFields;
 
     @Override
     public PresignedUpload presign(PresignRequest request) {
       presignRequests.add(request);
       if (presignFailure != null) {
         throw presignFailure;
+      }
+      if (postFields != null) {
+        return new PresignedUpload(
+            URI.create("https://storage.test/post/" + request.uploadId()),
+            "POST",
+            Map.of(),
+            NOW.plus(Duration.ofMinutes(15)),
+            postFields);
       }
       Map<String, String> headers = new LinkedHashMap<>();
       headers.put(HttpHeaders.CONTENT_TYPE, request.contentType());
@@ -1034,6 +1142,10 @@ class FileRouteControllerTest {
           "PUT",
           headers,
           NOW.plus(Duration.ofMinutes(15)));
+    }
+
+    void presignAsPost(Map<String, String> fields) {
+      this.postFields = fields;
     }
 
     @Override
@@ -1053,8 +1165,22 @@ class FileRouteControllerTest {
       objects.remove(key);
     }
 
+    @Override
+    public Optional<byte[]> readPrefix(String key, int maxBytes) {
+      byte[] prefix = prefixes.get(key);
+      if (prefix == null) {
+        return Optional.empty();
+      }
+      return Optional.of(
+          prefix.length > maxBytes ? java.util.Arrays.copyOf(prefix, maxBytes) : prefix);
+    }
+
     void put(String key, long size, String contentType, String etag, String publicUrl) {
       objects.put(key, new StorageObject(key, size, contentType, etag, publicUrl));
+    }
+
+    void putPrefix(String key, byte[] bytes) {
+      prefixes.put(key, bytes);
     }
   }
 

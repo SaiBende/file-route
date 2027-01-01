@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,7 +33,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>Local mode does not provide direct-to-storage uploads. The presigned response points at {@code
  * PUT {basePath}/local/{route}/{uploadId}} and includes the completion token as a bearer header.
  * Uploaded bytes are streamed to the local provider, which enforces the exact size bound into the
- * token. Files can optionally be served from {@code GET {basePath}/files/{key}}.
+ * token. Files can optionally be served from {@code GET {basePath}/files/{key}}, and time-limited
+ * signed download links are served from {@code GET {basePath}/local/download/{key}}.
  *
  * <p>This is an internal type. It is public so auto-configuration and tests can use it across
  * packages, but it is not part of the supported public API.
@@ -123,8 +125,29 @@ public final class LocalStorageController {
     if (!serveFiles) {
       return ResponseEntity.notFound().build();
     }
+    return loadStoredObject(stripLeadingSlash(key));
+  }
 
-    String objectKey = key.startsWith("/") ? key.substring(1) : key;
+  /**
+   * Serves a locally stored file using a time-limited signed download link.
+   *
+   * @param key storage key captured from the request path
+   * @param expires expiry as epoch seconds
+   * @param signature HMAC signature for the key and expiry
+   * @return the file, or 404 when the object does not exist
+   * @throws LocalDownloadInvalidException when the link is malformed or the signature is invalid
+   * @throws LocalDownloadExpiredException when the link has expired
+   */
+  @GetMapping("/local/download/{*key}")
+  public ResponseEntity<Resource> download(
+      @PathVariable String key,
+      @RequestParam(name = "expires", required = false) String expires,
+      @RequestParam(name = "signature", required = false) String signature) {
+    String objectKey = provider.verifyDownload(stripLeadingSlash(key), expires, signature);
+    return loadStoredObject(objectKey);
+  }
+
+  private ResponseEntity<Resource> loadStoredObject(String objectKey) {
     Optional<StorageObject> stored;
     try {
       stored = provider.stat(objectKey);
@@ -151,6 +174,20 @@ public final class LocalStorageController {
       builder.header(HttpHeaders.CONTENT_DISPOSITION, "attachment");
     }
     return builder.body(new FileSystemResource(path));
+  }
+
+  private static String stripLeadingSlash(String key) {
+    return key != null && key.startsWith("/") ? key.substring(1) : key;
+  }
+
+  @ExceptionHandler(LocalDownloadInvalidException.class)
+  ResponseEntity<ProblemDetail> handleInvalidDownload(LocalDownloadInvalidException exception) {
+    return problem(HttpStatus.FORBIDDEN, "DOWNLOAD_LINK_INVALID", exception.getMessage());
+  }
+
+  @ExceptionHandler(LocalDownloadExpiredException.class)
+  ResponseEntity<ProblemDetail> handleExpiredDownload(LocalDownloadExpiredException exception) {
+    return problem(HttpStatus.GONE, "DOWNLOAD_LINK_EXPIRED", exception.getMessage());
   }
 
   @ExceptionHandler(UploadTokenInvalidException.class)

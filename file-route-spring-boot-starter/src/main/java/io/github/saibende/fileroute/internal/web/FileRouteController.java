@@ -75,10 +75,11 @@ public final class FileRouteController {
   private final FileRouteRegistry registry;
   private final StorageProvider storageProvider;
   private final UploadTokenService tokenService;
+  private final boolean verifyFileSignatures;
   private final Clock clock;
 
   /**
-   * Creates the upload controller using the system UTC clock for key dates.
+   * Creates the upload controller with magic-byte validation enabled and the system UTC clock.
    *
    * @param registry validated route registry
    * @param storageProvider storage provider used for presign, stat, and delete
@@ -88,7 +89,23 @@ public final class FileRouteController {
       FileRouteRegistry registry,
       StorageProvider storageProvider,
       UploadTokenService tokenService) {
-    this(registry, storageProvider, tokenService, Clock.systemUTC());
+    this(registry, storageProvider, tokenService, true, Clock.systemUTC());
+  }
+
+  /**
+   * Creates the upload controller using the system UTC clock for key dates.
+   *
+   * @param registry validated route registry
+   * @param storageProvider storage provider used for presign, stat, and delete
+   * @param tokenService completion token service
+   * @param verifyFileSignatures whether completion verifies magic bytes for known MIME types
+   */
+  public FileRouteController(
+      FileRouteRegistry registry,
+      StorageProvider storageProvider,
+      UploadTokenService tokenService,
+      boolean verifyFileSignatures) {
+    this(registry, storageProvider, tokenService, verifyFileSignatures, Clock.systemUTC());
   }
 
   FileRouteController(
@@ -96,9 +113,19 @@ public final class FileRouteController {
       StorageProvider storageProvider,
       UploadTokenService tokenService,
       Clock clock) {
+    this(registry, storageProvider, tokenService, true, clock);
+  }
+
+  FileRouteController(
+      FileRouteRegistry registry,
+      StorageProvider storageProvider,
+      UploadTokenService tokenService,
+      boolean verifyFileSignatures,
+      Clock clock) {
     this.registry = Objects.requireNonNull(registry, "registry");
     this.storageProvider = Objects.requireNonNull(storageProvider, "storageProvider");
     this.tokenService = Objects.requireNonNull(tokenService, "tokenService");
+    this.verifyFileSignatures = verifyFileSignatures;
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
@@ -239,13 +266,16 @@ public final class FileRouteController {
 
     Map<String, String> headers =
         Collections.unmodifiableMap(new LinkedHashMap<>(presigned.headers()));
+    Map<String, String> fields =
+        Collections.unmodifiableMap(new LinkedHashMap<>(presigned.fields()));
     return new UploadResponses.PresignedUpload(
         uploadId,
         presigned.url().toString(),
         presigned.method(),
         headers,
         presigned.expiresAt().toString(),
-        token);
+        token,
+        fields);
   }
 
   private UploadResponses.Complete completeUpload(
@@ -292,6 +322,19 @@ public final class FileRouteController {
           "Uploaded file type does not match the declared type",
           slug,
           claims.uploadId());
+    }
+    if (verifyFileSignatures && FileSignatures.requiresInspection(claims.contentType())) {
+      Optional<byte[]> prefix =
+          storageProvider.readPrefix(claims.key(), FileSignatures.PREFIX_LENGTH);
+      if (prefix.isPresent() && !FileSignatures.matches(claims.contentType(), prefix.get())) {
+        deleteRejected(registered, claims);
+        throw new UploadWebException(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "CONTENT_TYPE_MISMATCH",
+            "Uploaded file contents do not match the declared type",
+            slug,
+            claims.uploadId());
+      }
     }
 
     StoredFile storedFile =

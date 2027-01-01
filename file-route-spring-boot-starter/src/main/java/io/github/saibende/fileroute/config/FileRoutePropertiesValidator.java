@@ -14,6 +14,7 @@ import org.springframework.util.unit.DataSize;
 final class FileRoutePropertiesValidator {
 
   static final int MIN_SECRET_BYTES = 32;
+  static final Duration MAX_DOWNLOAD_TTL = Duration.ofDays(7);
 
   private static final String INVALID_BASE_PATH =
       "fileroute.base-path must be a clean absolute path";
@@ -35,6 +36,7 @@ final class FileRoutePropertiesValidator {
     validateTtls(properties, errors);
     validateLimits(properties.getLimits(), errors);
     validateCors(properties.getCors(), errors);
+    validateCleanup(properties.getCleanup(), properties.getProvider(), errors);
 
     if ("local".equals(properties.getProvider())) {
       validateLocal(properties.getLocal(), errors);
@@ -84,6 +86,32 @@ final class FileRoutePropertiesValidator {
     if ("s3".equals(properties.getProvider()) && !configured) {
       errors.add("fileroute.signing-secret is required when fileroute.provider is not local");
     }
+    List<String> previous = properties.getPreviousSigningSecrets();
+    if (previous == null) {
+      return;
+    }
+    List<String> seen = new ArrayList<>();
+    if (configured) {
+      seen.add(secret);
+    }
+    for (String previousSecret : previous) {
+      if (previousSecret == null || previousSecret.isBlank()) {
+        errors.add("fileroute.previous-signing-secrets must not contain blank values");
+        continue;
+      }
+      if (previousSecret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+        errors.add(
+            "fileroute.previous-signing-secrets entries must be at least "
+                + MIN_SECRET_BYTES
+                + " bytes");
+      }
+      if (seen.contains(previousSecret)) {
+        errors.add(
+            "fileroute.previous-signing-secrets must not contain the active secret or duplicates");
+      } else {
+        seen.add(previousSecret);
+      }
+    }
   }
 
   private static void validateTtls(FileRouteProperties properties, List<String> errors) {
@@ -92,6 +120,12 @@ final class FileRoutePropertiesValidator {
     }
     if (!isPositive(properties.getCompletionTokenTtl())) {
       errors.add("fileroute.completion-token-ttl must be greater than zero");
+    }
+    Duration downloadUrlTtl = properties.getDownloadUrlTtl();
+    if (!isPositive(downloadUrlTtl)) {
+      errors.add("fileroute.download-url-ttl must be greater than zero");
+    } else if (downloadUrlTtl.compareTo(MAX_DOWNLOAD_TTL) > 0) {
+      errors.add("fileroute.download-url-ttl must not exceed 7 days");
     }
   }
 
@@ -116,6 +150,23 @@ final class FileRoutePropertiesValidator {
         errors.add(INVALID_ORIGIN);
         return;
       }
+    }
+  }
+
+  private static void validateCleanup(
+      FileRouteProperties.Cleanup cleanup, String provider, List<String> errors) {
+    if (cleanup == null) {
+      errors.add("fileroute.cleanup settings must be configured");
+      return;
+    }
+    if (cleanup.isEnabled() && !"local".equals(provider)) {
+      errors.add("fileroute.cleanup.enabled is only supported when fileroute.provider is local");
+    }
+    if (!isPositive(cleanup.getStaleTempAge())) {
+      errors.add("fileroute.cleanup.stale-temp-age must be greater than zero");
+    }
+    if (!isPositive(cleanup.getInterval())) {
+      errors.add("fileroute.cleanup.interval must be greater than zero");
     }
   }
 

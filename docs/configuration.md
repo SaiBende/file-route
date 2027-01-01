@@ -15,6 +15,7 @@ fileroute:
   # signing-secret: ${FILEROUTE_SIGNING_SECRET}
   upload-url-ttl: 15m
   completion-token-ttl: 1h
+  download-url-ttl: 15m
   cors:
     allowed-origins:
       - http://localhost:5173
@@ -36,6 +37,9 @@ fileroute:
   signing-secret: ${FILEROUTE_SIGNING_SECRET}
   upload-url-ttl: 15m
   completion-token-ttl: 1h
+  download-url-ttl: 15m
+  # Optional during signing-secret rotation; verification only.
+  # previous-signing-secrets: ${FILEROUTE_PREVIOUS_SIGNING_SECRETS}
   cors:
     allowed-origins:
       - https://app.example.com
@@ -48,9 +52,10 @@ fileroute:
     path-style-access: false
     prefix: uploads/
     public-base-url: ${S3_PUBLIC_BASE_URL:}
+    presigned-post: false
 ```
 
-Storage credentials are not starter properties. The default `S3Client` and `S3Presigner` use the AWS default credentials chain, or you can provide your own beans. See [S3, R2, and MinIO setup](s3-setup.md).
+Storage credentials are not starter properties. The default `S3Client` and `S3Presigner` use the AWS default credentials chain, or you can provide your own beans. `AwsCredentialsProvider` is also auto-configured and is used to sign presigned POST policies. See [S3, R2, and MinIO setup](s3-setup.md).
 
 ## Core properties
 
@@ -59,9 +64,11 @@ Storage credentials are not starter properties. The default `S3Client` and `S3Pr
 | `fileroute.enabled` | `true` | Enables the starter's servlet auto-configuration and endpoints. Set to `false` to disable them. |
 | `fileroute.base-path` | `/api/uploads` | Base path for config, presign, complete, local upload, and local file endpoints. Must be a clean absolute path. |
 | `fileroute.provider` | `local` | Storage provider: `local` or `s3`. Other values fail startup. |
-| `fileroute.signing-secret` | none | HS256 completion-token signing secret, at least 32 bytes of UTF-8. Required for `s3`; optional for `local`. |
+| `fileroute.signing-secret` | none | Active HS256 completion-token signing secret, at least 32 bytes of UTF-8. Required for `s3`; optional for `local`. |
+| `fileroute.previous-signing-secrets` | empty | Verification-only signing secrets accepted during rotation. Each must be at least 32 bytes, non-blank, not the active secret, and not duplicated. |
 | `fileroute.upload-url-ttl` | `15m` | Presigned upload target lifetime. Must be greater than zero. |
 | `fileroute.completion-token-ttl` | `1h` | Completion-token lifetime. Must be greater than zero. |
+| `fileroute.download-url-ttl` | `15m` | Default lifetime of download URLs issued by `FileRouteStorage`. Must be greater than zero and at most 7 days. |
 
 ### `fileroute.base-path`
 
@@ -80,19 +87,62 @@ The value is measured as UTF-8 bytes, not characters. It must be at least 32 byt
 
 - With `provider=s3`, a missing or short secret fails startup.
 - With `provider=local`, omitting the secret generates a random ephemeral secret and logs a warning. Tokens do not survive a restart and are not shared between instances.
-- Changing the secret invalidates all outstanding completion tokens.
+- Changing the secret without configuring previous secrets invalidates all outstanding completion tokens. Local signed download links are always invalidated when the active secret changes.
+- Each token carries a `kid` header derived from its signing secret. New tokens use the active secret; previous secrets in `fileroute.previous-signing-secrets` only verify older tokens.
+- Upgrade note: tokens issued by 0.1.x lack a `kid` header and are rejected by 0.2.0 as `TOKEN_INVALID`; previous secrets do not change that. Drain in-flight uploads before completing a rolling upgrade from 0.1.x.
 - Use a cryptographically strong value from a secret manager or a command such as `openssl rand -base64 48`. Never commit the value or put it in this YAML.
 
-The token is signed, not encrypted. Its claims and middleware metadata are visible to the browser. See [ADR-0001](adr/0001-completion-token-and-metadata.md).
+The token is signed, not encrypted. Its claims and middleware metadata are visible to the browser. See [ADR-0001](adr/0001-completion-token-and-metadata.md) and [Security and limitations](security.md) for the rotation procedure.
 
-### Upload and completion lifetimes
+### Upload, completion, and download lifetimes
 
 The presign response includes an `expiresAt` timestamp based on `fileroute.upload-url-ttl`.
 
-- In `s3` mode, this is the lifetime of the presigned URL signature. A client must finish the PUT before it expires.
+- In `s3` mode, this is the lifetime of the presigned PUT signature or POST policy. A client must finish the upload before it expires.
 - In `local` mode, the upload endpoint verifies the completion token, so the completion-token expiry is the effective limit for both uploading and completing. Keep `completion-token-ttl` at least as long as `upload-url-ttl`.
 - The completion token may outlive the upload URL so an upload can still be completed after a long transfer.
 - Completion is at-least-once for as long as the token is valid. Use `uploadId` as the callback idempotency key.
+- `fileroute.download-url-ttl` is the default lifetime for `FileRouteStorage.presignDownload(key)`. The overload `presignDownload(key, ttl)` accepts a per-call TTL; both are capped at 7 days. S3 presigned GET signatures also cap at 7 days.
+
+### Signed download URLs
+
+The starter auto-configures a `FileRouteStorage` bean backed by the active storage provider. Your application must authorize access to the key before issuing a link:
+
+```java
+import io.github.saibende.fileroute.FileRouteStorage;
+import io.github.saibende.fileroute.spi.PresignedDownload;
+import java.util.Map;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+class AvatarDownloads {
+  private final FileRouteStorage storage;
+
+  AvatarDownloads(FileRouteStorage storage) {
+    this.storage = storage;
+  }
+
+  @GetMapping("/avatars/{key}/download")
+  ResponseEntity<Map<String, String>> download(@PathVariable String key) {
+    // Authorize the current user for this key before issuing the link.
+    PresignedDownload download = storage.presignDownload(key);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(Map.of(
+            "url", download.url().toString(),
+            "expiresAt", download.expiresAt().toString()));
+  }
+}
+```
+
+- S3 returns an absolute presigned GET URL for the prefixed object.
+- Local mode returns a relative URL such as `{base-path}/local/download/{key}?expires=...&signature=...`; resolve it against the API origin in the browser.
+- Local signatures use the active signing secret, so changing it invalidates outstanding local links. S3 links expire according to their own signature.
+- Download URLs are bearer capabilities. Never log them or send them to analytics; treat them like completion tokens.
 
 ## CORS properties
 
@@ -110,7 +160,7 @@ When the list is non-empty, the starter registers a Spring MVC CORS mapping for 
 
 The mapping does **not** enable credentialed CORS (`allowCredentials`). If you use cross-origin cookies, configure CORS and CSRF explicitly in Spring Security rather than relying on this list. Custom headers such as `X-Dev-User` also need custom CORS configuration when the frontend is cross-origin.
 
-This setting is separate from bucket CORS. The browser's direct PUT to S3/R2/MinIO is governed by the bucket's CORS policy, not by Spring MVC. See [S3, R2, and MinIO setup](s3-setup.md).
+This setting is separate from bucket CORS. The browser's direct PUT or POST to S3/R2/MinIO is governed by the bucket's CORS policy, not by Spring MVC. Local signed download URLs (`GET {base-path}/local/download/**`) are covered by the starter's mapping. See [S3, R2, and MinIO setup](s3-setup.md).
 
 ## Limit properties
 
@@ -143,6 +193,26 @@ These settings are validated when `fileroute.provider=local`.
 
 Local storage is for development only. It is not designed for multiple application instances, shared-disk coordination, or production retention requirements.
 
+### Local temporary-file cleanup
+
+Interrupted local uploads can leave `upload-*.part` or `metadata-*.part` files in the hidden `.fileroute-tmp` directory. The starter can optionally sweep stale temporary files:
+
+| Property | Default | Description |
+|---|---|---|
+| `fileroute.cleanup.enabled` | `false` | Enables the periodic local temporary-file sweep. Only valid when `fileroute.provider=local`. |
+| `fileroute.cleanup.stale-temp-age` | `24h` | Age after which an abandoned temporary file becomes eligible for removal. Must be greater than zero. |
+| `fileroute.cleanup.interval` | `1h` | Delay between sweeps. The first sweep runs after one interval. Must be greater than zero. |
+
+```yaml
+fileroute:
+  cleanup:
+    enabled: true
+    stale-temp-age: 24h
+    interval: 1h
+```
+
+The sweep only removes stale managed temporary files from `.fileroute-tmp`. It skips files belonging to active uploads, never deletes completed objects or metadata, and ignores unrelated files. Keep `stale-temp-age` longer than the longest upload your application allows. Cleanup is disabled by default and is rejected when `fileroute.provider=s3`; use bucket lifecycle rules for S3-compatible storage instead.
+
 ### `fileroute.local.public-base-url`
 
 When set, the callback's `StoredFile.publicUrl()` and the complete response's `file.publicUrl` are built as:
@@ -173,7 +243,7 @@ When enabled, `GET {base-path}/files/{key}` serves stored local objects with:
 - an ETag when available;
 - `Content-Disposition: attachment` for dangerous inline types such as HTML, XHTML, XML, SVG, and JavaScript.
 
-When disabled, the endpoint returns 404. This is a development convenience, not a hardened production file service. See [Security and limitations](security.md).
+When disabled, the endpoint returns 404. Signed local download links at `GET {base-path}/local/download/{key}?expires=...&signature=...` remain available when `serve-files=false` and use the same headers. Invalid or tampered links return `403 DOWNLOAD_LINK_INVALID`; valid expired links return `410 DOWNLOAD_LINK_EXPIRED`. This is a development convenience, not a hardened production file service. See [Security and limitations](security.md).
 
 ## S3 provider properties
 
@@ -187,6 +257,13 @@ These settings are validated when `fileroute.provider=s3`. The full setup, CORS,
 | `fileroute.s3.path-style-access` | `false` | Use path-style bucket addressing. Typically `true` for MinIO. |
 | `fileroute.s3.prefix` | none | Optional relative object-key prefix. |
 | `fileroute.s3.public-base-url` | none | Optional public or CDN base URL used to build object URLs. |
+| `fileroute.s3.presigned-post` | `false` | Return presigned `POST` form targets with `content-length-range` instead of presigned `PUT` URLs. |
+
+### `fileroute.s3.presigned-post`
+
+When enabled, each upload target has `method: "POST"`, an empty `headers` map, and a `fields` map containing the signed form fields (`key`, `Content-Type`, algorithm, credential, date, optional session token, `policy`, and signature). The policy enforces the exact declared size with `["content-length-range", size, size]` and expires at `expiresAt`.
+
+The browser submits `multipart/form-data`: append every entry in `fields` in order, then append the file part named `file` last. Do not set a manual `Content-Type` header; the browser must generate the multipart boundary. Bucket CORS must allow `POST` in this mode. Signing uses the auto-configured `AwsCredentialsProvider` bean (AWS default chain by default). See [Presigned POST uploads](s3-setup.md#presigned-post-uploads).
 
 ### `fileroute.s3.endpoint`
 
@@ -238,18 +315,30 @@ When set, the public URL is:
 
 The value must be an absolute `http` or `https` URL without credentials, a query, or a fragment; a path is allowed and trailing slashes are removed. The property only formats a URL; it does not make the bucket public, grant read permission, or create a CDN. If the bucket is private and no public/CDN base is configured, `publicUrl` is omitted.
 
+## Validation properties
+
+These settings apply to both providers at completion.
+
+| Property | Default | Description |
+|---|---|---|
+| `fileroute.validation.verify-file-signatures` | `true` | Check leading magic bytes against the declared MIME type for supported types. A mismatch returns `422 CONTENT_TYPE_MISMATCH` and attempts to delete the stored object. |
+
+Magic-byte validation covers common image, document, archive, audio, and video types; types without a rule are not inspected. It is not malware scanning or full file validation. See [Security and limitations](security.md#mime-types-magic-bytes-and-file-content).
+
 ## Bean overrides and auto-configuration
 
 The starter activates only for servlet web applications and backs off where an application provides its own beans.
 
 | Bean | Default behavior | Override effect |
 |---|---|---|
-| `StorageProvider` | Local or S3 provider based on `fileroute.provider`. | A custom `StorageProvider` bean replaces the default provider. The default S3 client/presigner auto-configuration also backs off. |
-| `S3Client` | Created when `provider=s3` and no `StorageProvider` bean exists. | A custom `S3Client` is used for HEAD verification and deletion. |
-| `S3Presigner` | Created when `provider=s3` and no `StorageProvider` bean exists. | A custom `S3Presigner` is used for presigning. |
-| `UploadTokenService` | HS256 JWT implementation. | A custom bean replaces token issue/verification; it must preserve signature, expiry, and metadata security properties. |
+| `StorageProvider` | Local or S3 provider based on `fileroute.provider`. | A custom `StorageProvider` bean replaces the default provider. The default S3 client/presigner auto-configuration also backs off. Custom providers must override `presignDownload` to support downloads. |
+| `FileRouteStorage` | Download URL service backed by the active `StorageProvider`. | A custom bean replaces the download URL service. |
+| `S3Client` | Created when `provider=s3` and no `StorageProvider` bean exists. | A custom `S3Client` is used for HEAD verification, deletion, and magic-byte prefix reads. |
+| `S3Presigner` | Created when `provider=s3` and no `StorageProvider` bean exists. | A custom `S3Presigner` is used for presigned PUT uploads and GET downloads. |
+| `AwsCredentialsProvider` | Default AWS credentials provider chain when `provider=s3` and no bean exists. | Used to resolve credentials for presigned POST policy signing. |
+| `UploadTokenService` | HS256 JWT implementation. | A custom bean replaces token issue/verification; it must preserve signature, expiry, key rotation semantics, and metadata security properties. |
 
-If you customize `S3Client` or `S3Presigner`, keep the bucket, region, endpoint, path-style, and credentials semantics aligned. The starter's validation of `fileroute.s3` still applies when `provider=s3`. Request checksum behavior should remain compatible with browser-presigned PUTs; do not force signed checksum headers that the browser cannot send.
+If you customize `S3Client`, `S3Presigner`, or `AwsCredentialsProvider`, keep the bucket, region, endpoint, path-style, and credentials semantics aligned. The starter's validation of `fileroute.s3` still applies when `provider=s3`. Presigned POST signing uses `AwsCredentialsProvider` rather than `S3Presigner`; a custom `S3Presigner` alone does not configure POST credentials. Request checksum behavior should remain compatible with browser-presigned PUTs; do not force signed checksum headers that the browser cannot send.
 
 `fileroute.enabled=false` disables the starter's auto-configuration and HTTP endpoints. It does not turn the route classes into a general-purpose upload library.
 
@@ -259,13 +348,13 @@ The starter logs active configuration without secrets:
 
 ```text
 FileRoute starter active [provider=local, basePath=/api/uploads]
-FileRoute settings [uploadUrlTtl=PT15M, completionTokenTtl=PT1H, maxFileSize=52428800B, corsOrigins=1]
+FileRoute settings [uploadUrlTtl=PT15M, completionTokenTtl=PT1H, downloadUrlTtl=PT15M, maxFileSize=52428800B, corsOrigins=1]
 FileRoute registry initialized [routes=1, slugs=[user-avatar]]
 ```
 
-Local mode also logs a development-only warning, and local mode without a configured secret logs a warning about the ephemeral signing secret. S3 mode logs whether an endpoint and public URL are configured, but not credentials.
+Local mode also logs a development-only warning, and local mode without a configured secret logs a warning about the ephemeral signing secret. S3 mode logs the bucket, region, endpoint/public-URL configuration flags, and whether presigned POST is enabled, but never credentials. Signed URLs, POST fields, and their signatures are never logged.
 
-If validation fails, fix every reported property and restart. Common causes are a signing secret under 32 bytes, an S3 provider without a bucket or region, a route limit above the global limit, a base path with a trailing slash, or a local root under `src`.
+If validation fails, fix every reported property and restart. Common causes are a signing secret under 32 bytes, a previous signing secret that is blank, too short, duplicated, or equal to the active secret, a download URL TTL over 7 days, `fileroute.cleanup.enabled=true` with `provider=s3`, an S3 provider without a bucket or region, a route limit above the global limit, a base path with a trailing slash, or a local root under `src`.
 
 ## Related documentation
 

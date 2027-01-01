@@ -148,7 +148,7 @@ class S3MinioIntegrationTest {
   @Test
   void presignsUploadsVerifiesAndDeletesPrefixedObjectsAgainstMinio() throws Exception {
     String key = "user-avatar/2026/12/minio-provider-flow.png";
-    byte[] bytes = "minio-provider-flow".getBytes(StandardCharsets.UTF_8);
+    byte[] bytes = pngBytes("minio-provider-flow".getBytes(StandardCharsets.UTF_8));
 
     PresignedUpload upload =
         storageProvider.presign(
@@ -192,7 +192,7 @@ class S3MinioIntegrationTest {
 
   @Test
   void completesARealMinioUploadThroughTheController() throws Exception {
-    byte[] bytes = "minio-controller-flow".getBytes(StandardCharsets.UTF_8);
+    byte[] bytes = pngBytes("minio-controller-flow".getBytes(StandardCharsets.UTF_8));
     Map<String, Object> upload = presign(bytes.length);
     String uploadId = (String) upload.get("uploadId");
     String token = (String) upload.get("token");
@@ -309,6 +309,14 @@ class S3MinioIntegrationTest {
     headers.forEach((name, value) -> request.header(String.valueOf(name), String.valueOf(value)));
     request.method(method, HttpRequest.BodyPublishers.ofByteArray(bytes));
     return HTTP_CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static byte[] pngBytes(byte[] body) {
+    byte[] png = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    byte[] combined = new byte[png.length + body.length];
+    System.arraycopy(png, 0, combined, 0, png.length);
+    System.arraycopy(body, 0, combined, png.length, body.length);
+    return combined;
   }
 
   private static String s3Endpoint() {

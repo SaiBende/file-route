@@ -1,7 +1,8 @@
 # ADR-0001: Completion Token and Metadata Transport
 
-- **Status:** Accepted for v0.1.0
+- **Status:** Accepted for v0.1.0; amended for 0.2.0 key rotation
 - **Date:** 2026-12-10
+- **Updated:** 2027-01-01
 - **Deciders:** Maintainers
 - **Related:** `docs/HTTP_CONTRACT.md`
 
@@ -17,13 +18,14 @@ Use a **JWT signed with HS256** as the completion token.
 
 - Implementation: a vetted JOSE/JWT library (`com.nimbusds:nimbus-jose-jwt`), not a hand-rolled token format.
 - Token transport: `Authorization: Bearer <token>`. Never in a query parameter.
-- Signature secret: configured through `fileroute.signing-secret`, minimum 32 bytes.
+- Signature secret: configured through `fileroute.signing-secret`, minimum 32 bytes. The active secret signs new tokens.
 - Local development: if `provider=local` and no secret is configured, generate an ephemeral random secret at startup and log a warning.
 - S3 mode: fail startup when the secret is missing or too short.
 - Token TTL: `fileroute.completion-token-ttl`, default 1 hour.
 - Presigned URL TTL: `fileroute.upload-url-ttl`, default 15 minutes.
 - The completion token may outlive the upload URL so large uploads can still be completed.
-- Include a JWT header key ID (`kid`) for future key rotation.
+- JWT header key ID (`kid`): derived from the signing secret (first 8 bytes of SHA-256, base64url encoded). Tokens with an unknown or missing `kid` are rejected, including tokens issued by 0.1.x; drain in-flight uploads before upgrading. During rotation, `fileroute.previous-signing-secrets` lists verification-only secrets (each at least 32 bytes, non-blank, unique, and different from the active secret); new tokens never use them. Retire a previous secret after at least the completion-token TTL has elapsed since the new active secret reached all instances.
+- Local signed download URLs derive their HMAC key from the active signing secret with a separate domain-separated derivation; previous signing secrets never verify local download links, so changing the active secret immediately invalidates outstanding local links. S3 presigned upload/download URLs use storage credentials and are unaffected by signing-secret rotation.
 
 ### Claims
 

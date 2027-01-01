@@ -47,9 +47,9 @@ The page first loads `GET /api/uploads/user-avatar/config` for the public route 
 | Step | Request | What happens |
 |---|---|---|
 | Presign | `POST /api/uploads/user-avatar/presign` | Route limits are checked; middleware requires the dev user; one upload target and completion token are issued. |
-| PUT bytes | `PUT /api/uploads/local/user-avatar/{uploadId}` | The browser sends the bytes with the exact returned headers. Local mode enforces the declared size while writing. |
-| Complete | `POST /api/uploads/user-avatar/complete` | The completion token and stored object are verified; the route callback runs. |
-| Callback result | Response from complete | The page displays `serverData`, including the dev user, storage key, verified size, content type, ETag, and public URL. |
+| Upload bytes | `PUT /api/uploads/local/user-avatar/{uploadId}` | The browser sends the bytes with the exact returned headers. Local mode enforces the declared size while writing. |
+| Complete | `POST /api/uploads/user-avatar/complete` | The completion token, stored object, content type, and magic bytes are verified; the route callback runs. |
+| Callback result | Response from complete | The page displays `serverData`, including the dev user, storage key, verified size, content type, ETag, public URL, and a short-lived signed download URL. |
 
 The uploaded file is stored under `fileroute.local.root` (default `.fileroute/uploads` relative to the running process) and served from:
 
@@ -57,7 +57,15 @@ The uploaded file is stored under `fileroute.local.root` (default `.fileroute/up
 http://localhost:8080/api/uploads/files/{key}
 ```
 
-The local provider keeps internal temporary and metadata directories under the same root. Leave them alone while the application is running.
+The sample callback also issues a signed download link with `FileRouteStorage`:
+
+```text
+/api/uploads/local/download/{key}?expires=...&signature=...
+```
+
+That link expires after `fileroute.download-url-ttl` (default 15 minutes), works even when `serve-files=false`, and returns `403 DOWNLOAD_LINK_INVALID` for a tampered link or `410 DOWNLOAD_LINK_EXPIRED` once expired.
+
+The local provider keeps internal temporary and metadata directories under the same root. Leave them alone while the application is running. If a local process is interrupted mid-upload, opt in to the temporary-file sweep with `fileroute.cleanup.enabled=true` (see [Configuration reference](configuration.md)); it removes only stale managed temp files and never deletes completed uploads.
 
 ### See the error contract
 
@@ -92,11 +100,11 @@ The starter targets Spring Boot 4.2 servlet MVC on Java 17+. It is not a WebFlux
 <dependency>
     <groupId>io.github.saibende</groupId>
     <artifactId>file-route-spring-boot-starter</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
-`0.1.1` is available from Maven Central. Users upgrading from `0.1.0` should use `0.1.1` to pick up the Spring Boot 4.2.1 and Apache Tomcat 11.0.30 security update.
+`0.2.0` is the prepared hardening release and is not yet available on Maven Central; `0.1.1` is currently published. Until `0.2.0` is published, use `0.1.1` or run `./mvnw install` (`.\mvnw.cmd install` on Windows) to install the local checkout. Users upgrading from `0.1.0` should use at least `0.1.1` to pick up the Spring Boot 4.2.1 and Apache Tomcat 11.0.30 security update.
 
 ### Declare a route
 
@@ -140,7 +148,7 @@ What to know:
 - The route method is called once during startup. Build the handler there and capture injected services in its lambdas; do not perform request-specific work in the route method.
 - Middleware runs once per presign batch, not once per file.
 - Metadata is serialized into the completion token, visible to the browser, and capped at 4 KB. Keep only IDs or similarly non-sensitive data there.
-- The completion callback runs synchronously after the stored object has been verified. Its return value is serialized as `serverData`.
+- The completion callback runs synchronously after the stored object has been verified, including size, content type, and (by default) leading magic bytes for supported types. Its return value is serialized as `serverData`.
 - Completion is at-least-once. Use `file.uploadId()` as the idempotency key and delegate side effects to an idempotent, transactional service where appropriate.
 - A servlet principal is mapped to `UploadPrincipal` by name. Spring Security's anonymous token is ignored. If your application has no principal, `requirePrincipal()` throws `UploadUnauthorizedException` (401). Throw `UploadForbiddenException` when an authenticated principal is not allowed to use the route (403).
 - If you do not need metadata, use `FileRouteHandler.withoutMetadata(...)`.
@@ -160,8 +168,8 @@ fileroute:
 
 With the local provider, `fileroute.signing-secret` may be omitted for development. The starter generates an ephemeral secret and logs a warning. That means:
 
-- Completion tokens become invalid after an application restart.
-- Multiple application instances will not accept each other's tokens.
+- Completion tokens and local signed download links become invalid after an application restart.
+- Multiple application instances will not accept each other's tokens or local download links.
 - The local filesystem provider is not suitable for production.
 
 For stable development or shared environments, provide a secret of at least 32 bytes through an environment variable or secret manager:
@@ -188,7 +196,9 @@ The public route config is now available at:
 GET http://localhost:8080/api/uploads/user-avatar/config
 ```
 
-The browser flow is described in [Frontend integration](frontend-integration.md). The repository's [file-route-client.ts](../frontend/file-route-client.ts) helper implements config, presign, PUT, and complete without a framework dependency.
+The browser flow is described in [Frontend integration](frontend-integration.md). The repository's [file-route-client.ts](../frontend/file-route-client.ts) helper implements config, presign, PUT or presigned POST upload, and complete without a framework dependency, and includes types/URL resolution for signed downloads.
+
+To issue signed download links from your own endpoint, authorize the request and call the `FileRouteStorage` bean. See [Configuration reference](configuration.md#signed-download-urls).
 
 ## 3. Switch to S3-compatible storage
 
@@ -204,7 +214,15 @@ fileroute:
     prefix: uploads/
 ```
 
-Then configure bucket CORS for browser uploads and grant the application credentials the required object permissions. Do not put AWS access keys in this file. Follow [S3, R2, and MinIO setup](s3-setup.md).
+Then configure bucket CORS for browser uploads (`PUT` by default, `POST` if you enable presigned POST) and grant the application credentials the required object permissions, including `s3:GetObject` for HEAD verification, magic-byte reads, and presigned downloads. Do not put AWS access keys in this file. Follow [S3, R2, and MinIO setup](s3-setup.md).
+
+Optionally enable presigned POST with exact bucket-enforced size limits:
+
+```yaml
+fileroute:
+  s3:
+    presigned-post: true
+```
 
 The sample application has an `s3` profile that reads `SAMPLE_S3_*` environment variables:
 
@@ -212,10 +230,12 @@ The sample application has an `s3` profile that reads `SAMPLE_S3_*` environment 
 $env:SAMPLE_S3_BUCKET = "my-app-bucket"
 $env:SAMPLE_S3_REGION = "ap-south-1"
 $env:SAMPLE_S3_PREFIX = "sample-app/uploads/"
+# Optional: switch the sample to presigned POST targets.
+# $env:SAMPLE_S3_PRESIGNED_POST = "true"
 .\mvnw.cmd -pl sample-app spring-boot:run "-Dspring-boot.run.profiles=s3"
 ```
 
-For R2 or MinIO, also set `SAMPLE_S3_ENDPOINT`, the correct region, and `SAMPLE_S3_PATH_STYLE_ACCESS=true` for MinIO. Set `SAMPLE_S3_PUBLIC_BASE_URL` only when the bucket or CDN actually serves public objects; the starter does not make a bucket public.
+For R2 or MinIO, also set `SAMPLE_S3_ENDPOINT`, the correct region, and `SAMPLE_S3_PATH_STYLE_ACCESS=true` for MinIO. Set `SAMPLE_S3_PUBLIC_BASE_URL` only when the bucket or CDN actually serves public objects; the starter does not make a bucket public. The sample's callback returns a presigned `GET` download link for the stored object in both local and S3 modes.
 
 ## 4. Verify the build
 
@@ -244,14 +264,16 @@ npm run typecheck
 | Symptom | Check |
 |---|---|
 | `401 UNAUTHORIZED` from presign | The sample needs a valid `X-Dev-User` header; a real application needs an authenticated servlet principal. The dev filter is only a demo and is trivially spoofable. |
-| Application fails at startup with a configuration error | Check the signing secret length (at least 32 bytes), route `maxSize` against `fileroute.limits.max-file-size`, the base path, and local root restrictions. Startup validation fails fast. |
+| Application fails at startup with a configuration error | Check the signing secret length (at least 32 bytes), previous signing secrets (no blanks, duplicates, short values, or active-secret copies), `download-url-ttl` at most 7 days, `fileroute.cleanup.enabled` only with the local provider, route `maxSize` against `fileroute.limits.max-file-size`, the base path, and local root restrictions. Startup validation fails fast. |
 | Browser presign or complete request fails with a CORS error | Add the browser origin to `fileroute.cors.allowed-origins`. The starter CORS mapping allows `GET`, `POST`, `PUT`, and `OPTIONS` with `Authorization`, `Content-Type`, and `Accept`. Custom headers need custom CORS configuration. |
-| S3 PUT fails with a CORS error | Configure bucket CORS separately. Allow the browser origin, `PUT`, and every header returned in `uploads[].headers`. |
+| S3 PUT or POST fails with a CORS error | Configure bucket CORS separately. Allow the browser origin; `PUT` plus every header returned in `uploads[].headers` by default, or `POST` when `fileroute.s3.presigned-post=true`. |
 | S3 PUT fails with `SignatureDoesNotMatch` | Send the returned `method` and headers exactly. Do not add, remove, or change signed headers. Check the bucket region, endpoint, path-style setting, and checksum compatibility. |
-| `409 UPLOAD_NOT_FOUND` on complete | The PUT did not succeed, used the wrong target, or the object is not visible in the configured bucket. Check the upload response and bucket prefix. |
-| `422 SIZE_MISMATCH` or `422 CONTENT_TYPE_MISMATCH` | The stored object differs from the declared size or MIME type. The starter attempts to delete rejected objects; check the bucket if deletion failed. |
-| `502 STORAGE_ERROR` | Check S3 credentials, bucket, region, endpoint, IAM permissions, and connectivity. For local storage, check the configured root and filesystem permissions. |
-| Local preview returns 404 | Confirm `fileroute.local.serve-files=true` and that `fileroute.local.public-base-url` points at the starter's file endpoint. |
+| Presigned POST upload fails at storage | Send every `upload.fields` entry, append the `file` part last, do not set a manual `Content-Type`, and ensure the byte count exactly equals the declared size (the policy uses `["content-length-range", size, size]`). Check `POST` in bucket CORS and the AWS credentials provider. |
+| `409 UPLOAD_NOT_FOUND` on complete | The upload did not succeed, used the wrong target, or the object is not visible in the configured bucket. Check the upload response and bucket prefix. |
+| `422 SIZE_MISMATCH` or `422 CONTENT_TYPE_MISMATCH` | The stored object differs from the declared size, MIME type, or leading magic bytes. The starter attempts to delete rejected objects; check the bucket if deletion failed. |
+| `403 DOWNLOAD_LINK_INVALID` or `410 DOWNLOAD_LINK_EXPIRED` on a local link | Request a fresh link from your application. Invalid/tampered links and links signed with an old secret return 403; expired links return 410. |
+| `502 STORAGE_ERROR` | Check S3 credentials, bucket, region, endpoint, IAM permissions (including `s3:GetObject`), and connectivity. For local storage, check the configured root and filesystem permissions. |
+| Local preview returns 404 | Confirm `fileroute.local.serve-files=true` and that `fileroute.local.public-base-url` points at the starter's file endpoint. Signed download links do not depend on `serve-files`. |
 | Port 8080 is already in use | Set `server.port` and update `fileroute.local.public-base-url` and the frontend base URL to match. |
 
 ## Next steps

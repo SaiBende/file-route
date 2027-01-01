@@ -1,5 +1,6 @@
 package io.github.saibende.fileroute.config;
 
+import io.github.saibende.fileroute.FileRouteStorage;
 import io.github.saibende.fileroute.internal.registry.FileRouteRegistry;
 import io.github.saibende.fileroute.internal.storage.LocalStorageProvider;
 import io.github.saibende.fileroute.internal.storage.S3StorageProvider;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
@@ -53,9 +55,11 @@ public class FileRouteAutoConfiguration {
         properties.getProvider(),
         properties.getBasePath());
     log.info(
-        "FileRoute settings [uploadUrlTtl={}, completionTokenTtl={}, maxFileSize={}, corsOrigins={}]",
+        "FileRoute settings [uploadUrlTtl={}, completionTokenTtl={}, downloadUrlTtl={}, maxFileSize={},"
+            + " corsOrigins={}]",
         properties.getUploadUrlTtl(),
         properties.getCompletionTokenTtl(),
+        properties.getDownloadUrlTtl(),
         properties.getLimits().getMaxFileSize(),
         properties.getCors() == null || properties.getCors().getAllowedOrigins() == null
             ? 0
@@ -87,6 +91,13 @@ public class FileRouteAutoConfiguration {
   }
 
   @Bean
+  @ConditionalOnMissingBean(FileRouteStorage.class)
+  FileRouteStorage fileRouteStorage(
+      StorageProvider storageProvider, FileRouteProperties properties) {
+    return new FileRouteStorage(storageProvider, properties.getDownloadUrlTtl());
+  }
+
+  @Bean
   @ConditionalOnMissingBean(StorageProvider.class)
   @ConditionalOnProperty(
       prefix = "fileroute",
@@ -101,8 +112,11 @@ public class FileRouteAutoConfiguration {
   @ConditionalOnMissingBean(StorageProvider.class)
   @ConditionalOnProperty(prefix = "fileroute", name = "provider", havingValue = "s3")
   S3StorageProvider s3StorageProvider(
-      S3Client s3Client, S3Presigner s3Presigner, FileRouteProperties properties) {
-    return new S3StorageProvider(s3Client, s3Presigner, properties);
+      S3Client s3Client,
+      S3Presigner s3Presigner,
+      AwsCredentialsProvider credentialsProvider,
+      FileRouteProperties properties) {
+    return new S3StorageProvider(s3Client, s3Presigner, credentialsProvider, properties);
   }
 
   @Bean
@@ -111,7 +125,11 @@ public class FileRouteAutoConfiguration {
       FileRouteRegistry registry,
       StorageProvider storageProvider,
       UploadTokenService tokenService) {
-    return new FileRouteController(registry, storageProvider, tokenService);
+    return new FileRouteController(
+        registry,
+        storageProvider,
+        tokenService,
+        properties.getValidation() == null || properties.getValidation().isVerifyFileSignatures());
   }
 
   @Bean

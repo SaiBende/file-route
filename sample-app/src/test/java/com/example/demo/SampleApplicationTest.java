@@ -89,7 +89,9 @@ class SampleApplicationTest {
         .perform(get("/app.js"))
         .andExpect(status().isOk())
         .andExpect(content().string(containsString("/presign")))
-        .andExpect(content().string(containsString("/complete")));
+        .andExpect(content().string(containsString("/complete")))
+        .andExpect(content().string(containsString("FormData")))
+        .andExpect(content().string(containsString("downloadUrl")));
 
     mockMvc
         .perform(get("/styles.css"))
@@ -137,7 +139,7 @@ class SampleApplicationTest {
 
   @Test
   void runsPresignPutCompleteAndCallbackFlowWithDevAuth() throws Exception {
-    byte[] bytes = "sample-app-avatar-bytes".getBytes(StandardCharsets.UTF_8);
+    byte[] bytes = pngBytes("sample-app-avatar-bytes".getBytes(StandardCharsets.UTF_8));
 
     MvcResult presignResult =
         mockMvc
@@ -215,6 +217,11 @@ class SampleApplicationTest {
     assertThat(serverData.get("key")).isEqualTo(key);
     assertThat(serverData.get("avatarUrl")).isEqualTo(publicUrl);
     assertThat(serverData.get("etag")).isEqualTo(file.get("etag"));
+    String downloadUrl = (String) serverData.get("downloadUrl");
+    assertThat(downloadUrl)
+        .startsWith("/api/uploads/local/download/" + key + "?expires=")
+        .doesNotContain("dev-secret-change-me-32-chars-min");
+    assertThat(serverData.get("downloadExpiresAt")).isNotNull();
 
     mockMvc
         .perform(get("/api/uploads/files/" + key))
@@ -222,6 +229,81 @@ class SampleApplicationTest {
         .andExpect(header().string("X-Content-Type-Options", "nosniff"))
         .andExpect(content().contentType(MediaType.IMAGE_PNG))
         .andExpect(content().bytes(bytes));
+
+    mockMvc
+        .perform(get(downloadUrl))
+        .andExpect(status().isOk())
+        .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+        .andExpect(content().contentType(MediaType.IMAGE_PNG))
+        .andExpect(content().bytes(bytes));
+
+    mockMvc
+        .perform(get(downloadUrl.replaceAll("signature=[^&]+", "signature=invalid")))
+        .andExpect(status().isForbidden())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("DOWNLOAD_LINK_INVALID"));
+  }
+
+  @Test
+  void rejectsFileWithMismatchedMagicBytesAndDeletesIt() throws Exception {
+    byte[] bytes = "this is not a png image".getBytes(StandardCharsets.UTF_8);
+    MvcResult presignResult =
+        mockMvc
+            .perform(
+                post("/api/uploads/user-avatar/presign")
+                    .header(DevAuthFilter.DEV_USER_HEADER, "demo-user")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"files\":[{\"name\":\"fake.png\",\"size\":"
+                            + bytes.length
+                            + ",\"type\":\"image/png\"}]}"))
+            .andExpect(status().isOk())
+            .andReturn();
+
+    Map<String, Object> presign = readJson(presignResult);
+    Map<String, Object> upload = map(list(presign.get("uploads")).get(0));
+    String uploadId = (String) upload.get("uploadId");
+    String token = (String) upload.get("token");
+    String targetUrl = (String) upload.get("url");
+    Map<String, Object> uploadHeaders = map(upload.get("headers"));
+
+    mockMvc
+        .perform(
+            put(targetUrl)
+                .header(
+                    HttpHeaders.AUTHORIZATION,
+                    (String) uploadHeaders.get(HttpHeaders.AUTHORIZATION))
+                .contentType(MediaType.IMAGE_PNG)
+                .content(bytes))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            post("/api/uploads/user-avatar/complete")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"uploadId\":\"" + uploadId + "\"}"))
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.code").value("CONTENT_TYPE_MISMATCH"))
+        .andExpect(jsonPath("$.uploadId").value(uploadId));
+
+    mockMvc
+        .perform(
+            post("/api/uploads/user-avatar/complete")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"uploadId\":\"" + uploadId + "\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("UPLOAD_NOT_FOUND"));
+  }
+
+  private static byte[] pngBytes(byte[] body) {
+    byte[] png = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    byte[] combined = new byte[png.length + body.length];
+    System.arraycopy(png, 0, combined, 0, png.length);
+    System.arraycopy(body, 0, combined, png.length, body.length);
+    return combined;
   }
 
   private Map<String, Object> readJson(MvcResult result) throws Exception {

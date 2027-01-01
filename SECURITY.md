@@ -2,13 +2,14 @@
 
 ## Supported versions
 
-The project has not yet made its first public release. Security fixes are applied to the `main` branch and will be included in the first release and the latest supported v0.1.x release. Older snapshots, local builds, and unmaintained forks are not supported.
+Security fixes are applied to the `main` branch and included in the next supported release and the latest published release line. Older snapshots, local builds, and unmaintained forks are not supported.
 
 | Version | Supported |
 |---|---|
-| `main` (pre-release) | Yes |
-| Latest v0.1.x release, once published | Yes |
-| Older snapshots or forks | No |
+| `0.1.1` (latest published) | Yes |
+| `0.2.x` hardening release (once published) | Yes |
+| `main` / unreleased snapshots | Development only |
+| `0.1.0` and older | No — upgrade to `0.1.1` for the Tomcat security update |
 
 ## Reporting a vulnerability
 
@@ -47,17 +48,20 @@ Out of scope:
 
 - Vulnerabilities in Spring Boot, the AWS SDK, Nimbus JOSE+JWT, MinIO, or other third-party dependencies. Report those to the upstream project, though a short note is welcome if the issue affects how this project uses them.
 - Problems caused solely by a user's own infrastructure, such as an intentionally public S3 bucket, overly broad IAM policy, missing bucket CORS, or leaked application credentials.
-- Documented v0.1 design limitations unless actual behavior differs from what is documented.
+- Documented design limitations unless actual behavior differs from what is documented.
 
-## Known v0.1 limitations
+## Security model and known limitations
 
-The v0.1 security model and its deliberate limitations are documented in [docs/security.md](docs/security.md). These include:
+The current security model and deliberate limitations are documented in [docs/security.md](docs/security.md). In summary:
 
-- Presigned S3 uploads verify size and content type after upload at completion rather than preventing oversized uploads before bandwidth and temporary storage are consumed.
+- Default S3 presigned `PUT` uploads verify size, content type, and magic bytes only after upload at completion. Opt-in `fileroute.s3.presigned-post=true` adds exact `content-length-range` enforcement at the bucket; default `PUT` still cannot prevent bandwidth and temporary storage consumption before rejection.
 - Completion metadata is signed into a JWT, not encrypted; the browser can read its claims.
 - Completion callbacks have at-least-once semantics; use `uploadId` as the idempotency key.
-- Starter CORS and bucket CORS are separate controls.
-- v0.1 does not provide malware scanning, image processing, quotas, download-URL signing, or rate limiting.
+- Starter CORS and bucket CORS are separate controls; presigned POST requires bucket CORS `POST`.
+- Magic-byte validation is a consistency check for supported types, not malware scanning, file decoding, or content sanitization.
+- Signed download URLs are bearer capabilities issued only by application code calling `FileRouteStorage` after authorization. The starter does not provide a public download-issuing endpoint or built-in bucket read governance.
+- `fileroute.previous-signing-secrets` keeps old signing keys accepted for verification during rotation; remove each old secret after the completion-token TTL. Local signed download links derive only from the active secret and are invalidated on rotation.
+- The starter does not provide malware scanning, image processing or re-encoding, quotas, rate limiting, or a background S3 cleanup job. Use bucket lifecycle rules for abandoned S3 objects; optional local temp cleanup is disabled by default and only removes stale managed temp files.
 - Local storage is for development only and is not a production file service.
 
 If you find behavior that bypasses a guarantee described in the documentation, or you believe a documented limitation has a more serious impact than described, report it privately so it can be assessed.

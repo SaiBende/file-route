@@ -23,6 +23,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -238,6 +239,54 @@ class JwtUploadTokenServiceTest {
     assertThrows(
         UploadTokenInvalidException.class,
         () -> service.verify(null, "user-avatar", AvatarMeta.class));
+  }
+
+  @Test
+  void verifiesTokensSignedWithPreviousSecretDuringKeyRotation() throws Exception {
+    JwtUploadTokenService oldService = service(SECRET, NOW);
+    String oldToken = oldService.issue(claims(), new AvatarMeta("user-1", 512, true));
+    String oldKeyId = SignedJWT.parse(oldToken).getHeader().getKeyID();
+
+    FileRouteProperties rotationProperties = properties(OTHER_SECRET);
+    rotationProperties.setPreviousSigningSecrets(List.of(SECRET));
+    JwtUploadTokenService rotated =
+        new JwtUploadTokenService(rotationProperties, fixedClock(NOW.plus(Duration.ofMinutes(10))));
+
+    UploadToken verified = rotated.verify(oldToken, "user-avatar", AvatarMeta.class);
+    assertEquals(claims(), verified.claims());
+    assertEquals(new AvatarMeta("user-1", 512, true), verified.metadata());
+
+    String newToken = rotated.issue(claims(), null);
+    String newKeyId = SignedJWT.parse(newToken).getHeader().getKeyID();
+    assertNotEquals(oldKeyId, newKeyId);
+    assertEquals(claims(), rotated.verify(newToken, "user-avatar", AvatarMeta.class).claims());
+
+    JwtUploadTokenService retired = service(OTHER_SECRET, NOW.plus(Duration.ofMinutes(11)));
+    assertThrows(
+        UploadTokenInvalidException.class,
+        () -> retired.verify(oldToken, "user-avatar", AvatarMeta.class));
+  }
+
+  @Test
+  void rejectsInvalidPreviousSigningSecrets() {
+    List<List<String>> invalidPreviousSecrets =
+        List.of(
+            List.of("too-short"),
+            List.of(SECRET),
+            List.of(OTHER_SECRET, OTHER_SECRET),
+            List.of(" "));
+
+    for (List<String> previous : invalidPreviousSecrets) {
+      FileRouteProperties invalid = properties(SECRET);
+      invalid.setPreviousSigningSecrets(previous);
+
+      FileRouteConfigurationException exception =
+          assertThrows(
+              FileRouteConfigurationException.class,
+              () -> new JwtUploadTokenService(invalid, fixedClock(NOW)),
+              previous.toString());
+      assertTrue(exception.getMessage().contains("previous-signing-secrets"));
+    }
   }
 
   private static JwtUploadTokenService service(String secret, Instant now) {

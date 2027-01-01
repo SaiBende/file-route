@@ -1,8 +1,10 @@
 # S3-compatible profile for AWS S3, Cloudflare R2, or MinIO.
 #
-# Create the bucket and configure bucket CORS for browser PUT uploads. Provide
-# credentials through the AWS default chain (for example AWS_ACCESS_KEY_ID,
-# AWS_SECRET_ACCESS_KEY, and optionally AWS_SESSION_TOKEN) or your own S3Client bean.
+# Create the bucket and configure bucket CORS for browser PUT uploads (or POST
+# when SAMPLE_S3_PRESIGNED_POST=true). Provide credentials through the AWS
+# default chain (for example AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and
+# optionally AWS_SESSION_TOKEN) or your own S3Client and AwsCredentialsProvider
+# beans.
 fileroute:
   provider: s3
   s3:
@@ -12,3 +14,4 @@ fileroute:
     path-style-access: ${SAMPLE_S3_PATH_STYLE_ACCESS:false}
     prefix: ${SAMPLE_S3_PREFIX:sample-app/uploads/}
     public-base-url: ${SAMPLE_S3_PUBLIC_BASE_URL:}
+    presigned-post: ${SAMPLE_S3_PRESIGNED_POST:false}

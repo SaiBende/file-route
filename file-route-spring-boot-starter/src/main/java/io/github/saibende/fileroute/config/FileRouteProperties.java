@@ -14,7 +14,7 @@ public class FileRouteProperties {
   /** Whether the File Route starter's auto-configuration and endpoints are enabled. */
   private boolean enabled = true;
 
-  /** Base path for the starter's presign, complete, and local storage endpoints. */
+  /** Base path for the starter's presign, complete, local storage, and local download endpoints. */
   private String basePath = "/api/uploads";
 
   /** Storage provider name: local or s3. */
@@ -23,11 +23,21 @@ public class FileRouteProperties {
   /** Secret used to sign completion tokens; omit only for local development. */
   private String signingSecret;
 
+  /**
+   * Previous completion-token signing secrets still accepted for verification during rotation.
+   * Tokens carry a derived kid header; the active secret signs new tokens, and listed previous
+   * secrets verify tokens issued before rotation.
+   */
+  private List<String> previousSigningSecrets = new ArrayList<>();
+
   /** Lifetime of a presigned upload target. */
   private Duration uploadUrlTtl = Duration.ofMinutes(15);
 
   /** Lifetime of a completion token after presign. */
   private Duration completionTokenTtl = Duration.ofHours(1);
+
+  /** Default lifetime of signed download URLs issued by FileRouteStorage. */
+  private Duration downloadUrlTtl = Duration.ofMinutes(15);
 
   /** CORS settings for the starter's HTTP endpoints, separate from bucket CORS. */
   private Cors cors = new Cors();
@@ -40,6 +50,12 @@ public class FileRouteProperties {
 
   /** Global upload limits. */
   private Limits limits = new Limits();
+
+  /** Content validation settings applied at completion. */
+  private Validation validation = new Validation();
+
+  /** Optional cleanup settings for abandoned local upload temporary files. */
+  private Cleanup cleanup = new Cleanup();
 
   /** Returns whether the starter is enabled. */
   public boolean isEnabled() {
@@ -77,6 +93,16 @@ public class FileRouteProperties {
     this.signingSecret = signingSecret;
   }
 
+  /** Returns previous verification-only signing secrets, oldest or newest first. */
+  public List<String> getPreviousSigningSecrets() {
+    return previousSigningSecrets;
+  }
+
+  public void setPreviousSigningSecrets(List<String> previousSigningSecrets) {
+    this.previousSigningSecrets =
+        previousSigningSecrets == null ? new ArrayList<>() : previousSigningSecrets;
+  }
+
   /** Returns how long a presigned upload target remains valid. */
   public Duration getUploadUrlTtl() {
     return uploadUrlTtl;
@@ -93,6 +119,15 @@ public class FileRouteProperties {
 
   public void setCompletionTokenTtl(Duration completionTokenTtl) {
     this.completionTokenTtl = completionTokenTtl;
+  }
+
+  /** Returns the default lifetime of signed download URLs. */
+  public Duration getDownloadUrlTtl() {
+    return downloadUrlTtl;
+  }
+
+  public void setDownloadUrlTtl(Duration downloadUrlTtl) {
+    this.downloadUrlTtl = downloadUrlTtl;
   }
 
   /** Returns CORS settings for the starter's own endpoints. */
@@ -129,6 +164,24 @@ public class FileRouteProperties {
 
   public void setLimits(Limits limits) {
     this.limits = limits;
+  }
+
+  /** Returns content validation settings applied at completion. */
+  public Validation getValidation() {
+    return validation;
+  }
+
+  public void setValidation(Validation validation) {
+    this.validation = validation;
+  }
+
+  /** Returns cleanup settings for abandoned local upload temporary files. */
+  public Cleanup getCleanup() {
+    return cleanup;
+  }
+
+  public void setCleanup(Cleanup cleanup) {
+    this.cleanup = cleanup;
   }
 
   /** CORS settings for the starter's HTTP endpoints. */
@@ -208,6 +261,12 @@ public class FileRouteProperties {
     /** Optional public or CDN base URL used when resolving stored object URLs. */
     private String publicBaseUrl;
 
+    /**
+     * Whether upload targets use S3 presigned POST forms with a content-length-range policy instead
+     * of presigned PUT URLs.
+     */
+    private boolean presignedPost;
+
     /** Returns the bucket name. */
     public String getBucket() {
       return bucket;
@@ -260,6 +319,80 @@ public class FileRouteProperties {
 
     public void setPublicBaseUrl(String publicBaseUrl) {
       this.publicBaseUrl = publicBaseUrl;
+    }
+
+    /** Returns whether presigned POST upload targets are enabled. */
+    public boolean isPresignedPost() {
+      return presignedPost;
+    }
+
+    public void setPresignedPost(boolean presignedPost) {
+      this.presignedPost = presignedPost;
+    }
+  }
+
+  /** Content validation settings applied at completion. */
+  public static class Validation {
+
+    /**
+     * Whether completion verifies that stored bytes match the declared MIME type for types with
+     * well-known file signatures (for example PNG, JPEG, WebP, PDF, and ZIP).
+     */
+    private boolean verifyFileSignatures = true;
+
+    /** Returns whether magic-byte file signature validation is enabled at completion. */
+    public boolean isVerifyFileSignatures() {
+      return verifyFileSignatures;
+    }
+
+    public void setVerifyFileSignatures(boolean verifyFileSignatures) {
+      this.verifyFileSignatures = verifyFileSignatures;
+    }
+  }
+
+  /**
+   * Optional cleanup settings for abandoned local upload temporary files.
+   *
+   * <p>The sweep only removes stale {@code upload-*.part} and {@code metadata-*.part} files from
+   * the local provider's hidden temporary directory. It never deletes completed objects. S3 and
+   * other object stores rely on bucket lifecycle rules instead.
+   */
+  public static class Cleanup {
+
+    /** Whether stale local upload temporary files are swept periodically. */
+    private boolean enabled = false;
+
+    /** Age after which an abandoned local upload temporary file becomes eligible for removal. */
+    private Duration staleTempAge = Duration.ofHours(24);
+
+    /** Delay between cleanup sweeps; the first sweep runs after one interval. */
+    private Duration interval = Duration.ofHours(1);
+
+    /** Returns whether stale local upload temporary file cleanup is enabled. */
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    /** Returns the age after which abandoned local upload temporary files are removed. */
+    public Duration getStaleTempAge() {
+      return staleTempAge;
+    }
+
+    public void setStaleTempAge(Duration staleTempAge) {
+      this.staleTempAge = staleTempAge;
+    }
+
+    /** Returns the delay between cleanup sweeps. */
+    public Duration getInterval() {
+      return interval;
+    }
+
+    public void setInterval(Duration interval) {
+      this.interval = interval;
     }
   }
 
